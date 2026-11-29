@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('child_process');
+const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -24,13 +25,13 @@ test.beforeEach(() => {
 });
 
 // Run the CLI with a temporary home directory, the child_process spy and optional stdin.
-function run(args, { env = {}, stdin = null } = {}) {
+function run(args, { env = {}, stdin = null, resources = `${mock.base}/api/resources` } = {}) {
   const spyFile = path.join(home, 'spy.jsonl');
   const childEnv = { ...process.env, HOME: home, USERPROFILE: home, SPY_FILE: spyFile, ...env };
   delete childEnv.PLEX_TOKEN;
   if (env.PLEX_TOKEN) childEnv.PLEX_TOKEN = env.PLEX_TOKEN;
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, ['--require', SPY, RUN, `${mock.base}/api/resources`, ...args],
+    const p = spawn(process.execPath, ['--require', SPY, RUN, resources, ...args],
       { env: childEnv, cwd: ROOT });
     let stdout = '';
     let stderr = '';
@@ -131,4 +132,58 @@ test('unreachable server does not leak the token in errors', async () => {
   assert.strictEqual(r.code, 0);
   r = await run(['plex-status']);
   assertNoLeak(r);
+});
+
+// A server that records every request and answers each one with `handler`.
+function recordingServer(handler) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push({ url: req.url, token: req.headers['x-plex-token'] || null });
+    handler(req, res);
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({
+    base: `http://127.0.0.1:${server.address().port}`, requests, close: () => new Promise(r => server.close(r))
+  })));
+}
+
+test('redirects are refused, so the token never reaches a second origin', async () => {
+  const target = await recordingServer((req, res) => res.end('should never be reached'));
+  const redirector = await recordingServer((req, res) => {
+    res.writeHead(302, { Location: `${target.base}${req.url}` });
+    res.end();
+  });
+  try {
+    // plex.tv discovery
+    let r = await run(['discover'], { env: { PLEX_TOKEN: SENTINEL }, resources: `${redirector.base}/api/resources` });
+    assert.notStrictEqual(r.code, 0);
+    assert.match(r.stdout, /redirect/i);
+    assertNoLeak(r);
+    // runtime requests to the configured server
+    r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', redirector.base, '--token-stdin'],
+      { stdin: SENTINEL });
+    assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+    r = await run(['plex-status']);
+    assertNoLeak(r);
+    assert.ok(redirector.requests.length >= 2, 'the redirecting server was asked');
+    assert.strictEqual(target.requests.length, 0, 'the redirect target must receive nothing');
+  } finally {
+    await redirector.close();
+    await target.close();
+  }
+});
+
+test('an option value that is missing or looks like another option is refused without echoing it', async () => {
+  const configFile = path.join(home, '.openclaw', 'shield', 'config.json');
+  for (const args of [
+    ['configure', '--shield-ip', '1', '--plex-url', `--plex-token=${SENTINEL}`],
+    ['configure', '--shield-ip', '1', '--plex-url'],
+    ['setup', '--server', `-${SENTINEL}`]
+  ]) {
+    const r = await run(args, { env: { PLEX_TOKEN: 'unusedEnvToken' } });
+    assert.strictEqual(r.code, 2, args.join(' '));
+    assert.match(r.stdout, /needs a value/);
+    assertNoLeak(r);
+    assert.ok(!fs.existsSync(configFile), 'no config may be written');
+  }
+  assert.strictEqual(mock.requests.length, 0);
 });

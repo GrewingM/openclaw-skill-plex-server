@@ -75,14 +75,20 @@ function adbConnect() {
 
 // One HTTP request with the token in a header. Never throws: network errors come back as
 // { stdout: '', status: 0 } so callers keep their existing "could not parse" handling.
+// Redirects are refused: fetch would forward the X-Plex-Token header to the new location, even
+// on another origin, and none of the Plex endpoints used here redirect.
+const REDIRECT_REFUSED = 'The server answered with a redirect. Redirects are not followed, so the '
+  + 'Plex token is not sent to another address. Check the configured URL.';
+
 async function httpRequest(url, token, { method = 'GET', accept } = {}) {
   const headers = { 'X-Plex-Token': token };
   if (accept) headers.Accept = accept;
   try {
-    const res = await fetch(url, { method, headers, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    const res = await fetch(url, { method, headers, redirect: 'error', signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
     return { stdout: (await res.text()).trim(), stderr: '', status: res.status };
   } catch (e) {
-    return { stdout: '', stderr: e.message, status: 0 };
+    const redirected = /redirect/i.test(String(e.cause?.message || ''));
+    return { stdout: '', stderr: redirected ? REDIRECT_REFUSED : e.message, status: 0 };
   }
 }
 
@@ -125,7 +131,10 @@ function parseSetupArgs(args, allowed) {
     }
     if (!allowed.includes(name)) throw new SecretInputError(`Unknown option ${name}.`);
     const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i];
-    if (value === undefined || value === '') throw new SecretInputError(`${name} needs a value.`);
+    // A missing value, or one that looks like another option, is refused without echoing it.
+    if (value === undefined || value === '' || value.startsWith('-')) {
+      throw new SecretInputError(`${name} needs a value.`);
+    }
     out[name.slice(2)] = value;
   }
   return out;

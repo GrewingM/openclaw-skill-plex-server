@@ -19,6 +19,12 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
   `metadata.openclaw.config`, and Node is declared under `requires.bins`.
 - README and SKILL.md examples updated for bash and PowerShell 7; offline tests added
   (`node --test tests/`).
+- HTTP redirects are refused, so the `X-Plex-Token` header is never forwarded to another address.
+- `--server`, `--shield-ip` and `--plex-url` refuse a missing value or one starting with `-`, without
+  repeating it.
+- A blank or whitespace-only token (environment, stdin or prompt) counts as missing.
+- Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
+  paste keeps the pasted text and drops the markers.
 
 ## 1.0.1
 
