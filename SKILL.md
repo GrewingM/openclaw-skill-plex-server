@@ -5,6 +5,7 @@ allowed-tools: ["exec"]
 user-invocable: true
 metadata:
   openclaw:
+    homepage: https://github.com/GrewingM/openclaw-skill-plex-server
     requires:
       bins: ["node"]
     config:
