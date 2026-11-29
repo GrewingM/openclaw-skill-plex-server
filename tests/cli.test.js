@@ -119,7 +119,7 @@ test('no env, no --token-stdin, no terminal: fails fast with guidance', async ()
 test('discover with PLEX_TOKEN sends it only in the X-Plex-Token header', async () => {
   const r = await run(['discover'], { env: { PLEX_TOKEN: SENTINEL } });
   assert.strictEqual(r.code, 0, r.stderr);
-  assert.strictEqual(JSON.parse(r.stdout).count, 1);
+  assert.strictEqual(JSON.parse(r.stdout).count, 2);
   assert.strictEqual(mock.requests.length, 1);
   assert.strictEqual(mock.requests[0].token, SENTINEL);
   assertNoLeak(r);
@@ -131,7 +131,9 @@ test('setup --token-stdin reads the first line and strips CRLF', async () => {
   assert.strictEqual(mock.requests[0].token, SENTINEL);
   const out = JSON.parse(r.stdout);
   assert.strictEqual(out.plex_token, '***');
-  assert.strictEqual(out.plex_url, 'http://127.0.0.1:32400');
+  // the chosen server's own local HTTPS connection, never another device's, and no ADB target
+  assert.strictEqual(out.plex_url, 'https://127-0-0-1.abc123.plex.direct:32400');
+  assert.strictEqual(out.shield_ip, null);
   assertNoLeak(r);
 });
 
@@ -292,7 +294,7 @@ test('--token-stdin does not wait for EOF: a writer that keeps its pipe open doe
   });
   p.stdin.destroy();
   assert.strictEqual(code, 0);
-  assert.strictEqual(JSON.parse(stdout).count, 1);
+  assert.strictEqual(JSON.parse(stdout).count, 2);
   assert.strictEqual(mock.requests[0].token, SENTINEL);
 });
 
@@ -497,4 +499,102 @@ test('scan and unknown commands never echo their arguments', async () => {
   assert.strictEqual(r.code, 2);
   assertNoLeak(r);
   assert.strictEqual(mock.requests.length, 0);
+});
+
+test('discover lists each owned server with its own connections only', async () => {
+  const r = await run(['discover'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  const { servers } = JSON.parse(r.stdout);
+  assert.deepStrictEqual(servers.map(s => s.name), ['Test Server', 'Second Server']);
+  assert.deepStrictEqual(servers[0].connections.map(c => c.address).sort(), ['127.0.0.1', '127.0.0.1', '203.0.113.5']);
+  assert.strictEqual(servers[0].localUrl, 'https://127-0-0-1.abc123.plex.direct:32400');
+  assert.ok(!r.stdout.includes('10.8.8.8'), "a friend's server leaked into the list");
+  assert.ok(!r.stdout.includes('10.9.9.9'), 'a player leaked into the list');
+});
+
+test('setup refuses a server without HTTPS unless --allow-http is given', async () => {
+  const configFile = path.join(home, '.openclaw', 'shield', 'config.json');
+  let r = await run(['setup', '--server', '1'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /no HTTPS connection.*--allow-http/s);
+  assert.ok(!fs.existsSync(configFile), 'nothing may be stored');
+
+  r = await run(['setup', '--server', '1', '--allow-http'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).plex_url, 'http://192.168.1.20:32400');
+  assert.match(r.stderr, /plain HTTP/);
+  assertNoLeak(r);
+});
+
+test('setup sets an ADB target only when --shield-ip is given', async () => {
+  let r = await run(['setup'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).shield_ip, null);
+  assert.deepStrictEqual(r.spawned, [], 'setup must not run adb');
+  r = await run(['setup', '--shield-ip', '192.168.1.50'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).shield_ip, '192.168.1.50');
+});
+
+test('configure warns when the Plex URL is plain HTTP', async () => {
+  const r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'],
+    { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assert.match(r.stderr, /plain HTTP/);
+});
+
+test('format --lang accepts it/en only and does not repeat a bad value', async () => {
+  let r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'],
+    { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  r = await run(['format', '--lang', 'xx-bad-lang'], { stdin: '{"query":"q","results":[]}' });
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /must be one of en, it|must be one of it, en/);
+  assert.ok(!r.stderr.includes('xx-bad-lang'));
+  r = await run(['format', '--lang', 'en'], { stdin: '{"query":"q","results":[]}' });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.match(r.stdout, /no results found/);
+  r = await run(['format'], { stdin: '{"query":"q","results":[]}', env: { PLEX_FORMAT_LANG: 'en' } });
+  assert.match(r.stdout, /no results found/);
+  r = await run(['format'], { stdin: '{"query":"q","results":[]}' });
+  assert.match(r.stdout, /nessun risultato trovato/);
+});
+
+test('health without shield_ip is Plex-only: no adb process at all', async () => {
+  const dir = path.join(home, '.openclaw', 'shield');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    plex_url: mock.base, plex_token: SENTINEL, shield_ip: null, adb_port: 5555
+  }));
+  const r = await run(['health']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.spawned, [], 'health ran adb without a configured Shield');
+  const out = JSON.parse(r.stdout);
+  assert.strictEqual(out.adb_connected, false);
+  assert.match(out.adb_message, /not configured/);
+  assert.strictEqual(out.plex.friendlyName, 'Test Server');
+  assertNoLeak(r);
+});
+
+test('re-running setup without --shield-ip clears an ADB target left by an older setup', async () => {
+  const dir = path.join(home, '.openclaw', 'shield');
+  fs.mkdirSync(dir, { recursive: true });
+  // what 1.1.0's setup stored: the Plex server's address as the ADB target
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    plex_url: 'http://127.0.0.1:32400', plex_token: SENTINEL, shield_ip: '127.0.0.1', adb_port: 5555
+  }));
+  const r = await run(['setup'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).shield_ip, null);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).shield_ip, null);
+  assert.deepStrictEqual(r.spawned, []);
+});
+
+test('plex.tv is asked for HTTPS and relay connections', async () => {
+  const r = await run(['discover'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  const q = new URL(mock.requests[0].url, 'http://mock').searchParams;
+  assert.strictEqual(q.get('includeHttps'), '1');
+  assert.strictEqual(q.get('includeRelay'), '1');
+  assert.strictEqual(JSON.parse(r.stdout).servers[0].localUrl, 'https://127-0-0-1.abc123.plex.direct:32400');
 });

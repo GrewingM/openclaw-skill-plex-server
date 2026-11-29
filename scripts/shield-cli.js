@@ -14,6 +14,8 @@ const path = require('path');
 const os = require('os');
 const util = require('util');
 const { SecretInputError, resolveSecret, envWithout } = require('./secret-input');
+const { parseResources, chooseConnection } = require('./plex-resources');
+const { formatResults, LANGS } = require('./plex-format');
 
 // Tokens this process knows about. Everything the CLI prints goes through redactSecrets() with
 // them as a last step, so a token that only appears after a response is parsed (JSON \u escapes,
@@ -170,7 +172,11 @@ async function plexApi(endpoint, method = 'GET', rawXml = false) {
 
 // List the account's devices from plex.tv. Returns the XML text or throws with a token-free message.
 async function fetchResources(token) {
-  const result = await httpRequest(plexTvResourcesUrl, token);
+  // plex.tv lists a server's HTTPS (plex.direct) and relay connections only when asked to.
+  const url = new URL(plexTvResourcesUrl);
+  url.searchParams.set('includeHttps', '1');
+  url.searchParams.set('includeRelay', '1');
+  const result = await httpRequest(url.toString(), token);
   if (result.status === 401) throw new Error('plex.tv rejected the token (HTTP 401).');
   if (result.status < 200 || result.status >= 300) {
     throw new Error(result.status ? `plex.tv returned HTTP ${result.status}.` : `Could not reach plex.tv: ${result.stderr}`);
@@ -227,6 +233,7 @@ function parseSetupArgs(args, allowed) {
     }
     // exact match only: "--token-stdin=..." falls through to the rejection below
     if (a === '--token-stdin' && allowed.includes(a)) { out.tokenStdin = true; continue; }
+    if (a === '--allow-http' && allowed.includes(a)) { out.allowHttp = true; continue; }
     const name = a.split('=')[0];
     if (/token/i.test(name)) {
       const what = name === '--token-stdin' ? '--token-stdin takes no value.' : 'Token options are not supported.';
@@ -279,13 +286,13 @@ async function main() {
     console.error('It is never passed as an argument.');
     console.error('\nPlex Commands (no ADB needed):');
     console.error('  discover [--token-stdin]                         - List all Plex servers on account');
-    console.error('  setup [--server N] [--shield-ip IP] [--token-stdin]');
+    console.error('  setup [--server N] [--shield-ip IP] [--allow-http] [--token-stdin]');
     console.error('                                                   - Auto-discover + configure (default: first server)');
     console.error('  configure --shield-ip IP [--plex-url URL] [--token-stdin]');
     console.error('                                                   - Manual config (skip auto-discovery)');
     console.error('  plex-status                                      - Plex server version + platform');
     console.error('  search <query>                                   - Search with full metadata');
-    console.error('  format                                           - Format search JSON → readable text');
+    console.error('  format [--lang it|en]                            - Format search JSON → readable text (default it)');
     console.error('  sessions                                         - Active streams');
     console.error('  libraries                                        - Library sections with IDs');
     console.error('  scan <section_id>                                - Refresh a library');
@@ -314,52 +321,12 @@ async function main() {
     try {
       const xml = await fetchResources(token);
 
-      // Split by Device blocks to correctly associate connections
-      const deviceBlocks = xml.split(/<Device /).slice(1); // skip XML header
-      const servers = [];
-      
-      for (const block of deviceBlocks) {
-        // Extract device tag (up to the closing >)
-        const tagEnd = block.indexOf('>');
-        const tag = '<Device ' + block.slice(0, tagEnd);
-        
-        // Only interested in owned servers
-        if (!/provides="[^"]*server[^"]*"/.test(tag) || !/owned="1"/.test(tag)) continue;
-        
-        const extract = (attr) => {
-          const m = tag.match(new RegExp(attr + '="([^"]*)"'));
-          return m ? m[1] : 'unknown';
-        };
-        
-        const server = {
-          index: servers.length,
-          name: extract('name'),
-          product: extract('product'),
-          version: extract('productVersion'),
-          platform: extract('platform'),
-          connections: []
-        };
-        
-        // Extract connections from this device block (up to </Device>)
-        const deviceEnd = block.indexOf('</Device>');
-        const deviceContent = deviceEnd > 0 ? block.slice(0, deviceEnd) : block;
-        const connRegex = /<Connection[^>]*address="([^"]+)"[^>]*port="([^"]+)"[^>]*uri="([^"]+)"[^>]*local="([01])"[^>]*>/g;
-        let cm;
-        while ((cm = connRegex.exec(deviceContent)) !== null) {
-          server.connections.push({
-            address: cm[1],
-            port: cm[2],
-            uri: cm[3],
-            local: cm[4] === '1'
-          });
-        }
-        
-        const local = server.connections.find(c => c.local);
-        server.localUrl = local ? local.uri : (server.connections[0]?.uri || 'unknown');
-        servers.push(server);
-      }
-      
-      if (servers.length === 0) {
+      // Each server with its own connections (read from inside its <Device> element).
+      const servers = parseResources(xml).map(server => {
+        const best = chooseConnection(server, { allowHttp: true });
+        return { ...server, localUrl: best ? best.uri : 'unknown' };
+      });
+            if (servers.length === 0) {
         console.log(JSON.stringify({ error: 'No Plex servers found on this account.' }));
         process.exit(1);
       }
@@ -375,7 +342,7 @@ async function main() {
   if (command === 'configure' || command === 'setup') {
     const allowed = command === 'configure'
       ? ['--shield-ip', '--plex-url', '--token-stdin']
-      : ['--server', '--shield-ip', '--token-stdin'];
+      : ['--server', '--shield-ip', '--allow-http', '--token-stdin'];
     let opts;
     const config = loadConfig();
     try {
@@ -405,6 +372,10 @@ async function main() {
       // Manual: user provides IP
       config.shield_ip = opts['shield-ip'];
       config.plex_url = opts['plex-url'] ? opts['plex-url'].replace(/\/$/, '') : `http://${opts['shield-ip']}:32400`;
+      if (config.plex_url.startsWith('http:')) {
+        console.error('⚠️  plex_url uses plain HTTP: the Plex token is sent unencrypted on your network. '
+          + 'Prefer setup (HTTPS via plex.direct) or --plex-url https://...');
+      }
     } else {
       // setup: auto-discover Plex server
       const serverIndex = parseInt(opts.server, 10) || 0;
@@ -414,74 +385,51 @@ async function main() {
       try {
         const xml = await fetchResources(config.plex_token);
         
-        // Find all owned server devices
-        const serverRegex = /<Device[^>]*name="([^"]+)"[^>]*provides="[^"]*server[^"]*"[^>]*owned="1"[^>]*>/g;
-        const servers = [];
-        let match;
-        while ((match = serverRegex.exec(xml)) !== null) {
-          const tag = match[0];
-          const extract = (attr) => {
-            const m = tag.match(new RegExp(attr + '="([^"]*)"'));
-            return m ? m[1] : 'unknown';
-          };
-          servers.push({
-            name: match[1],
-            product: extract('product'),
-            version: extract('productVersion'),
-            platform: extract('platform')
-          });
-        }
-        
+        const servers = parseResources(xml);
         if (servers.length === 0) {
           console.error('❌ No Plex servers found on your account.');
           process.exit(1);
         }
-        
         if (serverIndex >= servers.length) {
           console.error(`❌ --server is out of range. Found ${servers.length} server(s).`);
           console.error('Run: node shield-cli.js discover   to see all servers.');
           process.exit(1);
         }
-        
         const chosen = servers[serverIndex];
-        
-        // Find local connection for the chosen server
-        // Strategy: find the N-th occurrence of local connection on port 32400
-        const allLocalConns = [...xml.matchAll(/<Connection[^>]*address="([^"]+)"[^>]*port="32400"[^>]*local="1"[^>]*>/g)];
-        let localUrl;
-        if (allLocalConns[serverIndex]) {
-          localUrl = `http://${allLocalConns[serverIndex][1]}:32400`;
-          config.shield_ip = allLocalConns[serverIndex][1];
-        } else {
-          // Fallback: any local connection
-          const anyLocal = [...xml.matchAll(/<Connection[^>]*address="([^"]+)"[^>]*port="([^"]+)"[^>]*local="1"[^>]*>/g)];
-          if (anyLocal[serverIndex]) {
-            localUrl = `http://${anyLocal[serverIndex][1]}:${anyLocal[serverIndex][2]}`;
-            config.shield_ip = anyLocal[serverIndex][1];
-          } else if (anyLocal[0]) {
-            localUrl = `http://${anyLocal[0][1]}:${anyLocal[0][2]}`;
-            config.shield_ip = anyLocal[0][1];
-          } else {
-            console.error('❌ Could not determine local IP. Use configure instead.');
-            process.exit(1);
-          }
+        // Only the chosen server's own connections are considered. HTTPS (plex.direct) first;
+        // plain HTTP would expose the token on the network path, so it needs --allow-http.
+        const conn = chooseConnection(chosen, { allowHttp: Boolean(opts.allowHttp) });
+        if (!conn) {
+          const hasHttp = chosen.connections.some(c => c.protocol === 'http');
+          console.error(hasHttp
+            ? '❌ This server offers no HTTPS connection. Enable "Secure connections" in Plex, or rerun '
+              + 'setup with --allow-http to accept plain HTTP (the token is then readable on your network).'
+            : '❌ plex.tv lists no usable connection for this server. Use configure instead.');
+          process.exit(1);
         }
+        const localUrl = conn.uri.replace(/\/$/, '');
         // The address comes from plex.tv: check its shape before storing it.
-        if (!isPlexUrl(localUrl) || !isHost(config.shield_ip)) {
+        if (!isPlexUrl(localUrl)) {
           console.error('❌ plex.tv returned a server address that is not a plain host and port. Use configure instead.');
           process.exit(1);
         }
         config.plex_url = localUrl;
+        if (conn.protocol === 'http') {
+          console.error('⚠️  Using plain HTTP (--allow-http): the Plex token is sent unencrypted on your network.');
+        }
 
         if (servers.length > 1) {
           console.error(`✅ Selected server ${serverIndex}: "${chosen.name}" (${chosen.platform}) at ${config.plex_url}`);
         } else {
           console.error(`✅ Found "${chosen.name}" (${chosen.platform}) at ${config.plex_url}`);
         }
-        
-        // Optional Shield IP for ADB
+
+        // ADB is only set up when asked for: setup never turns the Plex server's address into an
+        // ADB target on its own.
+        // A target left in config.json by an older setup (which copied the Plex address there) is
+        // cleared too: after setup, ADB is enabled exactly when --shield-ip was given.
+        config.shield_ip = shieldIp || null;
         if (shieldIp) {
-          config.shield_ip = shieldIp;
           console.error(`📱 Shield ADB target: ${shieldIp}:${config.adb_port}`);
         }
       } catch (e) {
@@ -545,8 +493,9 @@ async function main() {
       case 'health': {
         const output = {};
 
-        // ADB health
-        const conn = adbConnect();
+        // ADB health, only when a Shield is configured: without shield_ip, health is Plex-only and
+        // runs no adb at all (it used to try `adb connect null:5555`).
+        const conn = config.shield_ip ? adbConnect() : { connected: false, message: 'ADB not configured (no shield_ip)' };
         output.adb_connected = conn.connected;
         output.adb_message = conn.message;
 
@@ -834,102 +783,21 @@ async function main() {
       }
 
       case 'format': {
-        // Read JSON from stdin and produce human-readable output
+        // Read the JSON printed by `search` from stdin and print readable text (see plex-format.js).
+        let lang = process.env.PLEX_FORMAT_LANG || 'it';
+        if (args.length === 2 && args[0] === '--lang') lang = args[1];
+        else if (args.length) {
+          console.error(`Usage: format [--lang ${LANGS.join('|')}]`);
+          process.exit(2);
+        }
+        if (!LANGS.includes(lang)) {
+          console.error(`format: the language must be one of ${LANGS.join(', ')} (--lang or PLEX_FORMAT_LANG).`);
+          process.exit(2);
+        }
         const chunks = [];
         process.stdin.setEncoding('utf8');
-        for await (const chunk of process.stdin) {
-          chunks.push(chunk);
-        }
-        const input = JSON.parse(chunks.join(''));
-        const lines = [];
-        
-        const emoji = { movie: '🎬', show: '📺', artist: '🎵', album: '💿', track: '🎧' };
-        const resEmoji = { '4k': '📺', '1080': '🖥️', '720': '💻', '480': '📱', 'sd': '📱' };
-        
-        const query = input.query || '';
-        const results = input.results || [];
-        const localResults = results.filter(r => r.source === 'local');
-        const streamingResults = results.filter(r => r.source === 'streaming');
-        
-        if (results.length === 0) {
-          lines.push(`🔍 **${query}** — nessun risultato trovato.`);
-        } else {
-          const icon = emoji[results[0]?.type] || '🎞️';
-          lines.push(`${icon} **${query}** — ${results.length} risultato${results.length !== 1 ? 'i' : ''} trovato${results.length !== 1 ? 'i' : ''}`);
-          lines.push('');
-        }
-        
-        for (const r of results) {
-          const typeLabel = r.type === 'movie' ? 'Film' : r.type === 'show' ? 'Serie TV' : r.type;
-          const sourceLabel = r.source === 'local' ? `📁 ${r.libraryTitle}` : '🌐 Plex Online';
-          
-          lines.push(`**${r.title}** (${r.year || '?'})`);
-          lines.push(`- 🎞️ ${typeLabel} · ${sourceLabel}`);
-          
-          const details = [];
-          if (r.duration) details.push(`⏱️ ${r.duration}`);
-          if (r.genres?.length) details.push(`🏷️ ${r.genres.join(', ')}`);
-          if (r.studio) details.push(`🏢 ${r.studio}`);
-          if (r.contentRating) details.push(`🎬 ${r.contentRating}`);
-          if (details.length) lines.push(`- ${details.join(' · ')}`);
-          
-          const ratings = [];
-          if (r.rating) ratings.push(`⭐ ${r.rating}`);
-          if (r.viewCount > 0) ratings.push(`👁️ Visto ${r.viewCount} volt${r.viewCount !== 1 ? 'e' : 'a'}`);
-          if (ratings.length) lines.push(`- ${ratings.join(' · ')}`);
-          
-          if (r.media?.length) {
-            for (const med of r.media) {
-              const qual = [];
-              if (med.resolution) qual.push(`${resEmoji[med.resolution] || '📺'} ${med.resolution.toUpperCase()}`);
-              if (med.width && med.height) qual.push(`${med.width}×${med.height}`);
-              if (med.videoCodec) qual.push(med.videoCodec.toUpperCase());
-              if (med.bitrate) qual.push(med.bitrate);
-              if (med.container) qual.push(med.container.toUpperCase());
-              if (med.size) qual.push(med.size);
-              lines.push(`- **📺 Qualità:** ${qual.join(' · ')}`);
-            }
-          }
-          
-          if (r.audioLanguages?.length) {
-            const audio = r.audioLanguages.map(a => a.displayTitle || `${a.language} (${a.codec})`);
-            lines.push(`- **🔊 Audio:** ${audio.join(' · ')}`);
-          }
-          
-          if (r.subtitleLanguages?.length) {
-            const subs = r.subtitleLanguages.map(s => {
-              const title = (s.displayTitle || s.language)
-                .replace(/&#241;/g, 'ñ')
-                .replace(/&#231;/g, 'ç')
-                .replace(/&#233;/g, 'é')
-                .replace(/&#224;/g, 'à')
-                .replace(/&#232;/g, 'è')
-                .replace(/&#242;/g, 'ò')
-                .replace(/&#249;/g, 'ù')
-                .replace(/&#243;/g, 'ó')
-                .replace(/&#237;/g, 'í')
-                .replace(/&#225;/g, 'á')
-                .replace(/&#250;/g, 'ú');
-              return title;
-            });
-            const uniqueSubs = [...new Set(subs)];
-            lines.push(`- **💬 Sottotitoli:** ${uniqueSubs.join(' · ')}`);
-          }
-          
-          if (r.summary) {
-            lines.push(`- 📝 ${r.summary}`);
-          }
-          
-          lines.push('');
-        }
-        
-        // Streaming results summary
-        if (streamingResults.length > 0) {
-          lines.push(`🌐 **Disponibile in streaming:** ${streamingResults.map(r => r.title).join(', ')}`);
-          lines.push('');
-        }
-        
-        console.log(lines.join('\n'));
+        for await (const chunk of process.stdin) chunks.push(chunk);
+        console.log(formatResults(JSON.parse(chunks.join('')), lang));
         break;
       }
 

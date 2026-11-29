@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.0 (2026-11-29)
+
+In response to the ClawHub security audit of 1.1.0.
+
+- **Setup picks the right server's address.** `setup --server N` used to take the N-th local
+  connection in plex.tv's whole device list, which could belong to another device (a player, a
+  friend's shared server) and send the token there. Servers and their connections are now parsed
+  per device (`scripts/plex-resources.js`), shared with `discover`.
+- **HTTPS by default.** Discovery asks plex.tv for HTTPS and relay connections (`includeHttps=1`,
+  `includeRelay=1`), which it otherwise leaves out. Setup stores the server's HTTPS (`*.plex.direct`) connection and no longer
+  builds a plain `http://` URL. A server without HTTPS stops setup with an explanation;
+  `--allow-http` accepts plain HTTP explicitly and prints a warning. `configure` with an `http://`
+  URL (or none) still works and warns.
+- **No ADB target unless asked.** Setup no longer copies the Plex server's address into
+  `shield_ip`; ADB is configured only with `--shield-ip`, and re-running setup without it clears a
+  target an older setup stored. Config files are unchanged until setup is run again.
+- `health` without `shield_ip` no longer runs `adb connect null:5555` (and, if that answered,
+  shell diagnostics): it is Plex-only until a Shield is configured.
+- Docs: `setup`/`configure` store the token they used whatever its source; `PLEX_TOKEN` overrides
+  it at runtime without updating the file.
+- README and SKILL.md warn that network debugging grants full shell access to the Shield and that
+  "Always allow" persists until revoked, and explain how to revoke it. SKILL.md has a "What the
+  skill accesses" section and asks the agent to confirm before `reboot` / `restart-plex`.
+- `format` takes `--lang it|en` (or `PLEX_FORMAT_LANG`). Italian stays the default; the Italian
+  plural ("risultatoi trovatoi") is fixed. The formatter lives in `scripts/plex-format.js`.
+- SKILL.md declares the capabilities the CLI uses (`permissions: env, network, shell, file_read,
+  file_write`).
+- Tests: per-device parsing and connection choice, HTTPS/`--allow-http`, no implicit ADB target,
+  `format` languages.
+
 ## 1.1.0 (2026-11-29)
 
 Security: the Plex token no longer goes on the command line, into URLs or into chat.
