@@ -71,7 +71,8 @@ test('legacy positional token is refused and never echoed', async () => {
 test('token-like flags are refused without echoing the value', async () => {
   const r = await run(['setup', `--plex-token=${SENTINEL}`]);
   assert.strictEqual(r.code, 2);
-  assert.match(r.stdout, /--plex-token is not supported/);
+  assert.match(r.stdout, /Token options are not supported/);
+  assert.ok(!r.stdout.includes('--plex-token'), 'the typed flag name is not repeated');
   assertNoLeak(r);
 });
 
@@ -212,5 +213,77 @@ test('an option value that is missing or looks like another option is refused wi
     assertNoLeak(r);
     assert.ok(!fs.existsSync(configFile), 'no config may be written');
   }
+  assert.strictEqual(mock.requests.length, 0);
+});
+
+test('a --plex-url carrying a token (or anything beyond host:port) is refused before anything happens', async () => {
+  const configFile = path.join(home, '.openclaw', 'shield', 'config.json');
+  const bad = [
+    `http://host/?X-Plex-Token=${SENTINEL}`,
+    `http://user:${SENTINEL}@host:32400`,
+    `http://host:32400/${SENTINEL}`,
+    `http://host#${SENTINEL}`,
+    `ftp://host-${SENTINEL}`,
+    `http://host:99999`
+  ];
+  for (const url of bad) {
+    for (const args of [['configure', '--plex-url', url, '--token-stdin'],
+      ['configure', '--shield-ip', '127.0.0.1', `--plex-url=${url}`, '--token-stdin']]) {
+      const r = await run(args, { stdin: 'tokenFromStdin\n' });
+      assert.strictEqual(r.code, 2, args.join(' '));
+      assert.match(r.stdout, /--plex-url must be http\(s\):\/\/host\[:port\]/);
+      assertNoLeak(r);
+      assert.ok(!r.stdout.includes('tokenFromStdin'));
+      assert.ok(!fs.existsSync(configFile), 'no config may be written');
+    }
+  }
+  assert.strictEqual(mock.requests.length, 0, 'no request may be made');
+});
+
+test('--shield-ip and --server are shape-checked with fixed messages', async () => {
+  const configFile = path.join(home, '.openclaw', 'shield', 'config.json');
+  for (const [args, msg] of [
+    [['configure', '--shield-ip', `${SENTINEL}/x`], /--shield-ip must be an IPv4 address or a hostname/],
+    [['configure', '--shield-ip', '300.1.1.1'], /--shield-ip must be/],
+    [['setup', '--server', `1${SENTINEL}`], /--server must be a server index/],
+    [['setup', `--bogus${SENTINEL}`], /Unknown option\. Run without arguments for usage\./],
+    [['setup', `--x-token${SENTINEL}`], /Token options are not supported/]
+  ]) {
+    const r = await run(args, { env: { PLEX_TOKEN: 'envTok' } });
+    assert.strictEqual(r.code, 2, args.join(' '));
+    assert.match(r.stdout, msg);
+    assertNoLeak(r);
+    assert.ok(!r.stdout.includes('--bogus') && !r.stdout.includes('--x-token'), 'typed names are not repeated');
+    assert.ok(!fs.existsSync(configFile));
+  }
+  assert.strictEqual(mock.requests.length, 0);
+});
+
+test('a plex_url in config.json with a path or query is refused at runtime', async () => {
+  const dir = path.join(home, '.openclaw', 'shield');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    shield_ip: '127.0.0.1', adb_port: 5555, plex_token: SENTINEL, plex_url: `${mock.base}/?X-Plex-Token=${SENTINEL}`
+  }));
+  const r = await run(['plex-status']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /plex_url in config\.json must be/);
+  assertNoLeak(r);
+  assert.strictEqual(mock.requests.length, 0);
+});
+
+test('scan and unknown commands never echo their arguments', async () => {
+  let r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'],
+    { stdin: SENTINEL });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  mock.requests.length = 0;
+  r = await run(['scan', `1?X-Plex-Token=${SENTINEL}`]);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /section_id must be a number/);
+  assertNoLeak(r);
+  r = await run([`cmd-${SENTINEL}`]);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Unknown command\. Run without arguments for usage\./);
+  assertNoLeak(r);
   assert.strictEqual(mock.requests.length, 0);
 });

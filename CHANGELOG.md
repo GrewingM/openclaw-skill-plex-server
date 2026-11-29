@@ -28,6 +28,13 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
   without repeating the value.
 - Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
   paste keeps the pasted text and drops the markers.
+- Error messages are fixed text: they never repeat values, unknown option names or commands that
+  were typed.
+- `--plex-url` (and `plex_url` loaded from `config.json`, or the address returned by plex.tv during
+  `setup`) must be `http(s)://host[:port]` with no user info, path, query or fragment, so a URL
+  carrying `X-Plex-Token` is refused before anything is stored or sent. `--shield-ip` must be an
+  IPv4 address or hostname, `--server` a non-negative integer, `scan` takes a numeric section id,
+  and `search` takes 1-200 characters of plain text.
 
 ## 1.0.1
 

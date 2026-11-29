@@ -74,7 +74,7 @@ Config stored at `~/.openclaw/shield/config.json` (chmod 600). When `PLEX_TOKEN`
 |---------|------|-------|
 | `discover` | `[--token-stdin]` | List all Plex servers on account |
 | `setup` | `[--server N] [--shield-ip IP] [--token-stdin]` | Auto-discover + configure |
-| `configure` | `--shield-ip IP [--plex-url URL] [--token-stdin]` | Manual config, no discovery |
+| `configure` | `--shield-ip IP [--plex-url URL] [--token-stdin]` | Manual config, no discovery. `URL` is `http(s)://host[:port]` only (no path, query or user info) |
 | `plex-status` | — | Server version, platform |
 | `search` | `<query>` | Search with full metadata |
 | `format` | — | Pipe search JSON → readable text |

@@ -112,9 +112,36 @@ async function fetchResources(token) {
   return result.stdout;
 }
 
+// Strict shapes for every value that is stored or used to build a request. Error messages that
+// use them are fixed text: they may name an option this CLI defines, never what the user typed.
+const HOSTNAME = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+// IPv4 address or hostname. All-numeric dotted names must be a valid IPv4 address.
+function isHost(value) {
+  if (typeof value !== 'string') return false;
+  if (/^[\d.]+$/.test(value)) return IPV4.test(value);
+  return HOSTNAME.test(value);
+}
+
+function isPort(value) {
+  return /^\d{1,5}$/.test(String(value)) && Number(value) >= 1 && Number(value) <= 65535;
+}
+
+// http(s)://host[:port] and nothing else: no user info, path, query or fragment. That keeps a URL
+// carrying X-Plex-Token (or anything else) out of the config, request URLs and argv.
+function isPlexUrl(value) {
+  if (typeof value !== 'string') return false;
+  const m = /^https?:\/\/([^/?#@:\s]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?$/.exec(value);
+  if (!m) return false;
+  if (m[2] !== undefined && !isPort(m[2])) return false;
+  return m[1].startsWith('[') || isHost(m[1]);
+}
+
 /**
  * Parse flags for discover/setup/configure. Positional arguments are refused outright: in
  * earlier versions the first one was the Plex token, and it must never be accepted (or echoed).
+ * Messages are fixed text and name only options this CLI defines.
  */
 function parseSetupArgs(args, allowed) {
   const out = { tokenStdin: false };
@@ -127,13 +154,13 @@ function parseSetupArgs(args, allowed) {
     }
     // exact match only: "--token-stdin=..." falls through to the rejection below
     if (a === '--token-stdin' && allowed.includes(a)) { out.tokenStdin = true; continue; }
-    const name = a.split('=')[0]; // never print what follows "="
+    const name = a.split('=')[0];
     if (/token/i.test(name)) {
-      const what = name === '--token-stdin' ? `${name} takes no value.` : `${name} is not supported.`;
+      const what = name === '--token-stdin' ? '--token-stdin takes no value.' : 'Token options are not supported.';
       throw new SecretInputError(`${what} The Plex token is never passed as an argument; `
         + `set ${TOKEN_ENV} or use --token-stdin.`);
     }
-    if (!allowed.includes(name)) throw new SecretInputError(`Unknown option ${name}.`);
+    if (!allowed.includes(name)) throw new SecretInputError('Unknown option. Run without arguments for usage.');
     const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i];
     // A missing value, or one that looks like another option, is refused without echoing it.
     if (value === undefined || value === '' || value.startsWith('-')) {
@@ -265,12 +292,20 @@ async function main() {
     const config = loadConfig();
     try {
       opts = parseSetupArgs(args, allowed);
+      if (opts.server !== undefined && !/^\d{1,4}$/.test(opts.server)) {
+        throw new SecretInputError('--server must be a server index (0 = first).');
+      }
+      if (opts['shield-ip'] !== undefined && !isHost(opts['shield-ip'])) {
+        throw new SecretInputError('--shield-ip must be an IPv4 address or a hostname.');
+      }
+      if (opts['plex-url'] !== undefined && !isPlexUrl(opts['plex-url'].replace(/\/$/, ''))) {
+        throw new SecretInputError('--plex-url must be http(s)://host[:port] with no path, query, '
+          + 'user info or fragment.');
+      }
       if (command === 'configure' && !opts['shield-ip']) {
         throw new SecretInputError('configure requires --shield-ip IP (and optionally --plex-url URL).');
       }
-      if (command === 'setup' && opts.server !== undefined && !/^\d+$/.test(opts.server)) {
-        throw new SecretInputError('--server must be a server index (0 = first).');
-      }
+      // Checked before the token is read, so a rejected call stores nothing and sends nothing.
       config.plex_token = await setupToken(opts.tokenStdin);
     } catch (e) {
       if (!(e instanceof SecretInputError)) throw e;
@@ -281,7 +316,7 @@ async function main() {
     if (command === 'configure') {
       // Manual: user provides IP
       config.shield_ip = opts['shield-ip'];
-      config.plex_url = opts['plex-url'] || `http://${opts['shield-ip']}:32400`;
+      config.plex_url = opts['plex-url'] ? opts['plex-url'].replace(/\/$/, '') : `http://${opts['shield-ip']}:32400`;
     } else {
       // setup: auto-discover Plex server
       const serverIndex = parseInt(opts.server, 10) || 0;
@@ -315,7 +350,7 @@ async function main() {
         }
         
         if (serverIndex >= servers.length) {
-          console.error(`❌ Server index ${serverIndex} out of range. Found ${servers.length} server(s).`);
+          console.error(`❌ --server is out of range. Found ${servers.length} server(s).`);
           console.error('Run: node shield-cli.js discover   to see all servers.');
           process.exit(1);
         }
@@ -343,8 +378,13 @@ async function main() {
             process.exit(1);
           }
         }
+        // The address comes from plex.tv: check its shape before storing it.
+        if (!isPlexUrl(localUrl) || !isHost(config.shield_ip)) {
+          console.error('❌ plex.tv returned a server address that is not a plain host and port. Use configure instead.');
+          process.exit(1);
+        }
         config.plex_url = localUrl;
-        
+
         if (servers.length > 1) {
           console.error(`✅ Selected server ${serverIndex}: "${chosen.name}" (${chosen.platform}) at ${config.plex_url}`);
         } else {
@@ -375,6 +415,16 @@ async function main() {
   }
   if (!config.plex_url) {
     console.error('Error: Not configured. Run: node shield-cli.js setup');
+    process.exit(1);
+  }
+  // Values loaded from config.json get the same shape checks as on the command line.
+  if (!isPlexUrl(config.plex_url)) {
+    console.error('Error: plex_url in config.json must be http(s)://host[:port] with no path, query, '
+      + 'user info or fragment. Run configure again.');
+    process.exit(1);
+  }
+  if ((config.shield_ip != null && !isHost(config.shield_ip)) || !isPort(config.adb_port ?? 5555)) {
+    console.error('Error: shield_ip or adb_port in config.json is not valid. Run configure again.');
     process.exit(1);
   }
 
@@ -534,6 +584,11 @@ async function main() {
           console.error('Usage: search <query>');
           process.exit(1);
         }
+        // Free text, URL-encoded below; still bounded and free of control characters.
+        if (!query.trim() || query.length > 200 || /[\u0000-\u001f\u007f]/.test(query)) {
+          console.error('Error: the search query must be 1-200 characters of plain text.');
+          process.exit(1);
+        }
         const result = await plexApi(`/search?query=${encodeURIComponent(query)}`);
         try {
           const data = JSON.parse(result.stdout);
@@ -616,6 +671,11 @@ async function main() {
         const sectionId = args[0];
         if (!sectionId) {
           console.error('Usage: scan <section_id>');
+          process.exit(1);
+        }
+        // The section id goes into the request path: digits only.
+        if (!/^\d{1,9}$/.test(sectionId)) {
+          console.error('Error: section_id must be a number (see: libraries).');
           process.exit(1);
         }
         const result = await plexApi(`/library/sections/${sectionId}/refresh`, 'PUT');
@@ -774,7 +834,7 @@ async function main() {
       }
 
       default:
-        console.error(`Unknown command: ${command}`);
+        console.error('Unknown command. Run without arguments for usage.');
         process.exit(1);
     }
   } catch (e) {
