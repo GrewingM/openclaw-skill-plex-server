@@ -8,7 +8,8 @@ In response to the ClawHub security audit of 1.1.0.
   connection in plex.tv's whole device list, which could belong to another device (a player, a
   friend's shared server) and send the token there. Servers and their connections are now parsed
   per device (`scripts/plex-resources.js`), shared with `discover`.
-- **HTTPS by default.** Setup stores the server's HTTPS (`*.plex.direct`) connection and no longer
+- **HTTPS by default.** Discovery asks plex.tv for HTTPS and relay connections (`includeHttps=1`,
+  `includeRelay=1`), which it otherwise leaves out. Setup stores the server's HTTPS (`*.plex.direct`) connection and no longer
   builds a plain `http://` URL. A server without HTTPS stops setup with an explanation;
   `--allow-http` accepts plain HTTP explicitly and prints a warning. `configure` with an `http://`
   URL (or none) still works and warns.

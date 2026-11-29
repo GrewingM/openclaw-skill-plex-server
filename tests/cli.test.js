@@ -589,3 +589,12 @@ test('re-running setup without --shield-ip clears an ADB target left by an older
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).shield_ip, null);
   assert.deepStrictEqual(r.spawned, []);
 });
+
+test('plex.tv is asked for HTTPS and relay connections', async () => {
+  const r = await run(['discover'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  const q = new URL(mock.requests[0].url, 'http://mock').searchParams;
+  assert.strictEqual(q.get('includeHttps'), '1');
+  assert.strictEqual(q.get('includeRelay'), '1');
+  assert.strictEqual(JSON.parse(r.stdout).servers[0].localUrl, 'https://127-0-0-1.abc123.plex.direct:32400');
+});

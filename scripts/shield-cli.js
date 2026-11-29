@@ -172,7 +172,11 @@ async function plexApi(endpoint, method = 'GET', rawXml = false) {
 
 // List the account's devices from plex.tv. Returns the XML text or throws with a token-free message.
 async function fetchResources(token) {
-  const result = await httpRequest(plexTvResourcesUrl, token);
+  // plex.tv lists a server's HTTPS (plex.direct) and relay connections only when asked to.
+  const url = new URL(plexTvResourcesUrl);
+  url.searchParams.set('includeHttps', '1');
+  url.searchParams.set('includeRelay', '1');
+  const result = await httpRequest(url.toString(), token);
   if (result.status === 401) throw new Error('plex.tv rejected the token (HTTP 401).');
   if (result.status < 200 || result.status >= 300) {
     throw new Error(result.status ? `plex.tv returned HTTP ${result.status}.` : `Could not reach plex.tv: ${result.stderr}`);

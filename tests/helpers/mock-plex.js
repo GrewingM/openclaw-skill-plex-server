@@ -32,8 +32,13 @@ function startMock() {
     const path = req.url.split('?')[0];
     if (path === '/api/resources') {
       if (!req.headers['x-plex-token']) { res.statusCode = 401; res.end('unauthorized'); return; }
+      // Like plex.tv: HTTPS and relay connections are listed only when the request asks for them.
+      const q = new URL(req.url, 'http://mock').searchParams;
+      let xml = RESOURCES_XML;
+      if (q.get('includeHttps') !== '1') xml = xml.replace(/<Connection protocol="https"[^>]*\/>\n/g, '');
+      if (q.get('includeRelay') !== '1') xml = xml.replace(/<Connection [^>]*relay="1"[^>]*\/>\n/g, '');
       res.setHeader('Content-Type', 'application/xml');
-      res.end(RESOURCES_XML);
+      res.end(xml);
     } else if (path === '/') {
       json({ MediaContainer: { friendlyName: 'Test Server', version: '1.40.0', platform: 'Linux', size: 0 } });
     } else if (path === '/status/sessions') {
