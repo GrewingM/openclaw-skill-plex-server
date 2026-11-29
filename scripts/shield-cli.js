@@ -12,7 +12,29 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const util = require('util');
 const { SecretInputError, resolveSecret, envWithout } = require('./secret-input');
+
+// Tokens this process knows about. Everything the CLI prints goes through redactSecrets() with
+// them as a last step, so a token that only appears after a response is parsed (JSON \u escapes,
+// for example) is still never printed.
+const outputSecrets = new Set();
+let outputGuarded = false;
+function guardOutput() {
+  if (outputGuarded) return;
+  outputGuarded = true;
+  for (const name of ['log', 'error']) {
+    const original = console[name].bind(console);
+    console[name] = (...parts) => {
+      let text = util.format(...parts);
+      for (const secret of outputSecrets) text = redactSecrets(text, secret);
+      original(redactSecrets(text, null));
+    };
+  }
+}
+
+const ARG_HAS_TOKEN = 'An argument contains the Plex token. The token is never passed as an argument; '
+  + 'nothing was stored or sent.';
 
 const CONFIG_DIR = path.join(os.homedir(), '.openclaw', 'shield');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
@@ -231,6 +253,9 @@ async function setupToken(tokenStdin) {
   });
   const token = value.trim();
   if (!isTokenShape(token)) throw new SecretInputError(TOKEN_SHAPE_HELP);
+  outputSecrets.add(token);
+  // The token must not ride along in any other argument (it would be stored, printed or sent).
+  if (process.argv.slice(2).some(a => a.includes(token))) throw new SecretInputError(ARG_HAS_TOKEN);
   return token;
 }
 
@@ -244,6 +269,7 @@ function isTokenShape(token) {
 }
 
 async function main() {
+  guardOutput();
   const command = process.argv[2];
   const args = process.argv.slice(3);
 
@@ -479,6 +505,12 @@ async function main() {
     console.error(`Error: the Plex token (${TOKEN_ENV} or config.json) does not look like a Plex token `
       + '(8-512 letters, digits, ".", "_", "~" or "-"). Nothing was sent.');
     process.exit(1);
+  }
+  outputSecrets.add(runtimeToken(config));
+  // e.g. a search query that contains the token would put it into a request URL and the output
+  if (args.some(a => a.includes(runtimeToken(config)))) {
+    console.error(`Error: ${ARG_HAS_TOKEN}`);
+    process.exit(2);
   }
   if (!config.plex_url) {
     console.error('Error: Not configured. Run: node shield-cli.js setup');

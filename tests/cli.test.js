@@ -378,6 +378,42 @@ test('--plex-url must also be a URL that parses (no malformed IPv6 literals)', a
   assert.strictEqual(ok.code, 0, ok.stdout);
 });
 
+test('an argument that contains the token is refused (search query, --shield-ip)', async () => {
+  const configFile = path.join(home, '.openclaw', 'shield', 'config.json');
+  let r = await run(['configure', '--shield-ip', SENTINEL, '--token-stdin'], { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stdout, /An argument contains the Plex token/);
+  assertNoLeak(r);
+  assert.ok(!fs.existsSync(configFile), 'nothing stored');
+  r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'], { stdin: SENTINEL });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  mock.requests.length = 0;
+  r = await run(['search', 'movie', `x${SENTINEL}y`]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /An argument contains the Plex token/);
+  assertNoLeak(r);
+  assert.strictEqual(mock.requests.length, 0, 'no search request');
+});
+
+test('a token that only appears after a response is parsed is still never printed', async () => {
+  // JSON \u escapes hide the token from raw-text redaction; JSON.parse turns it back into the token.
+  const escaped = '\\u' + SENTINEL.charCodeAt(0).toString(16).padStart(4, '0') + SENTINEL.slice(1);
+  const srv = await recordingServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(`{"MediaContainer":{"friendlyName":"${escaped}","version":"1","platform":"x"}}`);
+  });
+  try {
+    let r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', srv.base, '--token-stdin'], { stdin: SENTINEL });
+    assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+    r = await run(['plex-status']);
+    assert.strictEqual(r.code, 0, r.stderr);
+    assert.strictEqual(JSON.parse(r.stdout).friendlyName, '***');
+    assertNoLeak(r);
+  } finally {
+    await srv.close();
+  }
+});
+
 test('buildPlexUrl keeps every request on the configured server', () => {
   const { buildPlexUrl } = require('../scripts/shield-cli.js');
   const base = 'http://10.0.0.5:32400';
@@ -445,13 +481,20 @@ test('scan and unknown commands never echo their arguments', async () => {
     { stdin: SENTINEL });
   assert.strictEqual(r.code, 0, r.stdout + r.stderr);
   mock.requests.length = 0;
-  r = await run(['scan', `1?X-Plex-Token=${SENTINEL}`]);
+  const typed = 'TYPEDvalueQ8z'; // not the token: the token itself is refused earlier, see above
+  r = await run(['scan', `1?X-Plex-Token=${typed}`]);
   assert.strictEqual(r.code, 1);
   assert.match(r.stderr, /section_id must be a number/);
+  assert.ok(!(r.stdout + r.stderr).includes(typed));
   assertNoLeak(r);
-  r = await run([`cmd-${SENTINEL}`]);
+  r = await run([`cmd-${typed}`]);
   assert.strictEqual(r.code, 1);
   assert.match(r.stderr, /Unknown command\. Run without arguments for usage\./);
+  assert.ok(!(r.stdout + r.stderr).includes(typed));
+  assertNoLeak(r);
+  // the same arguments with the token in them are refused by the token check
+  r = await run(['scan', `1?X-Plex-Token=${SENTINEL}`]);
+  assert.strictEqual(r.code, 2);
   assertNoLeak(r);
   assert.strictEqual(mock.requests.length, 0);
 });

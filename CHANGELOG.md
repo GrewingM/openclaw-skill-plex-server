@@ -28,6 +28,9 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
   refused before it is stored or sent. Such a token looks the same raw, URL-encoded or escaped,
   so redaction always finds it; error text is redacted too, and so are `token` fields.
 - `--plex-url` must also parse as a URL (malformed IPv6 literals are refused).
+- Any argument that contains the token (a search query, `--shield-ip`, ...) is refused before
+  anything is stored or sent, and everything the CLI prints passes a final redaction step, so a
+  token that only appears after a response is parsed (JSON `\u` escapes) is never printed.
 - Server responses are redacted before they are parsed or printed: the token that was sent,
   `X-Plex-Token=` values (Plex puts them in update download links) and `accessToken` fields
   become `***`, so commands like `updater-status` or a "could not parse" error never print a token.
