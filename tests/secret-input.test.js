@@ -118,3 +118,33 @@ test('blank values from env, stdin or prompt count as missing', async () => {
   const r = await resolveSecret({ ...base, env: { X_SECRET: ' \t' }, useStdin: true, input: pipe(' pw \n') });
   assert.deepStrictEqual(r, { value: ' pw ', source: 'stdin' });
 });
+
+test('stdin: the first line is returned without waiting for EOF', async () => {
+  const si = require('../scripts/secret-input');
+  const input = new PassThrough();
+  const p = si.readStdinFirstLine(input);
+  input.write(' to');
+  input.write('ken \r\nsecond line'); // the pipe is never ended
+  assert.strictEqual(await p, ' token ');
+  assert.strictEqual(await si.readStdinFirstLine(pipe('no newline')), 'no newline');
+});
+
+test('the stdin option on a terminal is refused without reading (it would echo)', async () => {
+  const input = fakeTty();
+  input.write('typed-secret\n');
+  await assert.rejects(resolveSecret({ ...base, env: {}, useStdin: true, input, output: sink() }),
+    (e) => e instanceof SecretInputError && /expects piped input/.test(e.message) && !e.message.includes('typed-secret'));
+  assert.deepStrictEqual(input.rawModes, [], 'no prompt, no raw mode');
+});
+
+test('hidden prompt: backspace removes a whole non-BMP character', async () => {
+  const input = fakeTty();
+  const p = promptHidden('Secret: ', { input, output: sink() });
+  input.write('a\u{1F600}b\u007f\u007f\r'); // a, emoji, b, two backspaces
+  assert.strictEqual(await p, 'a');
+});
+
+test('envWithout drops the named variables in any letter case', () => {
+  const si = require('../scripts/secret-input');
+  assert.deepStrictEqual(si.envWithout(['X_SECRET'], { x_secret: '1', X_Secret: '2', X_SECRET: '3', PATH: 'p' }), { PATH: 'p' });
+});

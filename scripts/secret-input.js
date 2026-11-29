@@ -4,7 +4,8 @@
  *
  * Resolution order for a secret:
  *   1. environment variable
- *   2. stdin, only when the caller passed an explicit --*-stdin flag
+ *   2. stdin, only when the caller passed an explicit --*-stdin flag and stdin is not a terminal
+ *      (a terminal would echo the secret); only the first line is read
  *   3. no-echo prompt, only when stdin is an interactive terminal
  * Anything else fails fast with a SecretInputError, so a non-interactive caller (an agent)
  * never hangs waiting for input. Secrets are never read from argv, never echoed, never logged.
@@ -12,19 +13,37 @@
 
 class SecretInputError extends Error {}
 
-/** Read all of stdin and return it split into lines (line endings removed, nothing else trimmed). */
-function readStdinLines(input = process.stdin) {
+/**
+ * Read the first line of stdin: up to the first newline, or EOF if there is none. It does not wait
+ * for EOF once the line is complete, so a parent that writes the line and keeps its pipe open
+ * until the CLI exits does not deadlock. The line ending (\n or \r\n) is removed, nothing else.
+ */
+function readStdinFirstLine(input = process.stdin) {
   return new Promise((resolve, reject) => {
     let data = '';
+    let settled = false;
+    const done = (line) => {
+      if (settled) return;
+      settled = true;
+      input.removeListener('data', onData);
+      input.removeListener('end', onEnd);
+      input.removeListener('error', onError);
+      input.pause();
+      if (typeof input.unref === 'function') input.unref(); // an open pipe must not keep the CLI alive
+      resolve(line.endsWith('\r') ? line.slice(0, -1) : line);
+    };
+    const onData = (chunk) => {
+      data += chunk;
+      const nl = data.indexOf('\n');
+      if (nl !== -1) done(data.slice(0, nl));
+    };
+    const onEnd = () => done(data);
+    const onError = (err) => { if (!settled) { settled = true; reject(err); } };
     input.setEncoding('utf8');
-    input.on('data', chunk => { data += chunk; });
-    input.on('end', () => resolve(data.split(/\r?\n/)));
-    input.on('error', reject);
+    input.on('data', onData);
+    input.on('end', onEnd);
+    input.on('error', onError);
   });
-}
-
-function readStdinFirstLine(input = process.stdin) {
-  return readStdinLines(input).then(lines => lines[0] || '');
 }
 
 /**
@@ -89,7 +108,10 @@ function promptHidden(question, { input = process.stdin, output = process.stderr
           if (value === '') { finish(new SecretInputError('Cancelled.')); return; }
           finish(); return;
         }
-        if (ch === '\u007f' || ch === '\b') { value = value.slice(0, -1); continue; }
+        if (ch === '\u007f' || ch === '\b') { // remove one whole character, not half a surrogate pair
+          value = Array.from(value).slice(0, -1).join('');
+          continue;
+        }
         if (ch < ' ') continue; // other control characters
         value += ch;
       }
@@ -122,6 +144,11 @@ async function resolveSecret({ envName, useStdin, promptText, missingHelp,
   const fromEnv = env[envName];
   if (!isBlank(fromEnv)) return { value: fromEnv, source: 'env' };
   if (useStdin) {
+    // A terminal would echo what is typed; the hidden prompt is the way to type a secret.
+    if (input.isTTY) {
+      throw new SecretInputError('The stdin option expects piped input, not a terminal. '
+        + 'Run the command without it to get a hidden prompt.');
+    }
     const value = await readStdinFirstLine(input);
     if (isBlank(value)) throw new SecretInputError(missingHelp);
     return { value, source: 'stdin' };
@@ -135,10 +162,15 @@ async function resolveSecret({ envName, useStdin, promptText, missingHelp,
 }
 
 /** A copy of process.env without the named variables, for child processes. */
+// Names are compared case-insensitively: Windows environment names are case-insensitive, so a
+// variable stored as "plex_token" is the same variable as PLEX_TOKEN there and must go too.
 function envWithout(names, env = process.env) {
-  const copy = { ...env };
-  for (const n of names) delete copy[n];
+  const drop = new Set(names.map(n => n.toUpperCase()));
+  const copy = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!drop.has(key.toUpperCase())) copy[key] = value;
+  }
   return copy;
 }
 
-module.exports = { SecretInputError, resolveSecret, promptHidden, readStdinLines, readStdinFirstLine, envWithout };
+module.exports = { SecretInputError, resolveSecret, promptHidden, readStdinFirstLine, envWithout };

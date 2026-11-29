@@ -27,7 +27,11 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
 - `--token-stdin` is accepted only as the exact argument; `--token-stdin=...` is refused (exit 2)
   without repeating the value.
 - Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
-  paste keeps the pasted text and drops the markers.
+  paste keeps the pasted text and drops the markers. Backspace removes a whole character, also
+  for characters outside the Basic Multilingual Plane.
+- `--token-stdin` reads only the first line and does not wait for EOF, and it refuses a terminal
+  as stdin (that would echo the token); run without it for the hidden prompt.
+- `adb` child processes drop `PLEX_TOKEN` in any letter case (Windows names are case-insensitive).
 - Error messages are fixed text: they never repeat values, unknown option names or commands that
   were typed.
 - `--plex-url` (and `plex_url` loaded from `config.json`, or the address returned by plex.tv during

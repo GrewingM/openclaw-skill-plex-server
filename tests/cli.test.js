@@ -272,6 +272,24 @@ test('a plex_url in config.json with a path or query is refused at runtime', asy
   assert.strictEqual(mock.requests.length, 0);
 });
 
+test('--token-stdin does not wait for EOF: a writer that keeps its pipe open does not deadlock', async () => {
+  const childEnv = { ...process.env, HOME: home, USERPROFILE: home, SPY_FILE: path.join(home, 'spy.jsonl') };
+  delete childEnv.PLEX_TOKEN;
+  const p = spawn(process.execPath, ['--require', SPY, RUN, `${mock.base}/api/resources`, 'discover', '--token-stdin'],
+    { env: childEnv, cwd: ROOT });
+  let stdout = '';
+  p.stdout.on('data', d => { stdout += d; });
+  p.stdin.write(`${SENTINEL}\n`); // and never end it
+  const code = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { p.kill(); reject(new Error('CLI waited for EOF')); }, 10000);
+    p.on('close', (c) => { clearTimeout(timer); resolve(c); });
+  });
+  p.stdin.destroy();
+  assert.strictEqual(code, 0);
+  assert.strictEqual(JSON.parse(stdout).count, 1);
+  assert.strictEqual(mock.requests[0].token, SENTINEL);
+});
+
 test('a legacy plex_url with one trailing slash keeps working', async () => {
   const dir = path.join(home, '.openclaw', 'shield');
   fs.mkdirSync(dir, { recursive: true });
