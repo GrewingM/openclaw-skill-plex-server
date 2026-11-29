@@ -23,6 +23,15 @@ function startMock() {
       json({ MediaContainer: { friendlyName: 'Test Server', version: '1.40.0', platform: 'Linux', size: 0 } });
     } else if (path === '/status/sessions') {
       json({ MediaContainer: { Metadata: [] } });
+    } else if (path === '/search' && req.url.includes('query=crafted')) {
+      // A response whose ratingKey values try to steer the follow-up metadata requests.
+      json({ MediaContainer: { Metadata: [
+        { title: 'A', librarySectionTitle: 'Movies', ratingKey: '1?X-Plex-Token=x&' },
+        { title: 'B', librarySectionTitle: 'Movies', ratingKey: '../../:/prefs' },
+        { title: 'C', librarySectionTitle: 'Movies', ratingKey: '42' }
+      ] } });
+    } else if (path === '/library/metadata/42') {
+      json({ MediaContainer: { Metadata: [{ duration: 60000 }] } });
     } else if (path === '/search') {
       json({ MediaContainer: { Metadata: [] } });
     } else if (path === '/updater/status') {

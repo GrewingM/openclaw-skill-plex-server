@@ -345,6 +345,31 @@ test('tokens that are too short or contain spaces are refused before anything is
   assert.strictEqual(mock.requests.length, 0);
 });
 
+test('buildPlexUrl keeps every request on the configured server', () => {
+  const { buildPlexUrl } = require('../scripts/shield-cli.js');
+  const base = 'http://10.0.0.5:32400';
+  assert.strictEqual(buildPlexUrl(base, '/library/metadata/42'), 'http://10.0.0.5:32400/library/metadata/42');
+  for (const ep of ['@evil.example/x', '.evil.example/x', '//evil.example/x', 'library', '/a b', '/a\\b', 42, undefined]) {
+    assert.strictEqual(buildPlexUrl(base, ep), null, String(ep));
+  }
+  // without a port, a leading dot or @ would otherwise change the host
+  assert.strictEqual(buildPlexUrl('http://plex', '.evil.example/'), null);
+  assert.strictEqual(buildPlexUrl('http://plex', '@evil.example/'), null);
+});
+
+test('ratingKey values from a search response cannot steer requests', async () => {
+  const r0 = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'], { stdin: SENTINEL });
+  assert.strictEqual(r0.code, 0, r0.stdout + r0.stderr);
+  mock.requests.length = 0;
+  const r = await run(['search', 'crafted']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).count, 3);
+  const paths = mock.requests.map(q => q.url);
+  assert.ok(paths.every(p => p === '/search?query=crafted' || p === '/library/metadata/42'), paths.join(' '));
+  assert.ok(paths.includes('/library/metadata/42'), 'a numeric ratingKey is still enriched');
+  assertNoLeak(r);
+});
+
 test('a whitespace-only plex_token in a legacy config counts as missing', async () => {
   const dir = path.join(home, '.openclaw', 'shield');
   fs.mkdirSync(dir, { recursive: true });

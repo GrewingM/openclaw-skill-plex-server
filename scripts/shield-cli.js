@@ -116,9 +116,31 @@ async function httpRequest(url, token, { method = 'GET', accept } = {}) {
   }
 }
 
+/**
+ * The request URL for an endpoint on the configured server, or null. The endpoint must be an
+ * absolute path, and the result must keep the server's origin with no user info, so nothing
+ * (including values taken from server responses) can send the token anywhere else.
+ */
+function buildPlexUrl(base, endpoint) {
+  if (typeof endpoint !== 'string' || !endpoint.startsWith('/') || endpoint.startsWith('//')
+    || /[\s\\]/.test(endpoint)) return null;
+  try {
+    const origin = new URL(base);
+    const url = new URL(base + endpoint);
+    if (url.origin !== origin.origin || url.username || url.password) return null;
+    return url.href;
+  } catch (_) {
+    return null;
+  }
+}
+
+const ENDPOINT_REFUSED = 'Request refused: it would not go to the configured Plex server.';
+
 async function plexApi(endpoint, method = 'GET', rawXml = false) {
   const config = loadConfig();
-  return httpRequest(`${config.plex_url}${endpoint}`, runtimeToken(config), {
+  const url = buildPlexUrl(config.plex_url, endpoint);
+  if (!url) return { stdout: '', stderr: ENDPOINT_REFUSED, status: 0 };
+  return httpRequest(url, runtimeToken(config), {
     method,
     accept: rawXml ? undefined : 'application/json'
   });
@@ -644,8 +666,9 @@ async function main() {
               summary: r.summary?.slice(0, 200)
             };
             
-            // Get detailed metadata for local items
-            if (isLocal && r.ratingKey) {
+            // Get detailed metadata for local items. ratingKey comes from the server's response
+            // and goes into a request path: digits only.
+            if (isLocal && /^\d{1,12}$/.test(String(r.ratingKey ?? ''))) {
               try {
                 const metaResult = await plexApi(`/library/metadata/${r.ratingKey}`);
                 const meta = JSON.parse(metaResult.stdout);
@@ -892,7 +915,9 @@ module.exports = {
   parseSetupArgs,
   fetchResources,
   plexApi,
+  buildPlexUrl,
   runtimeToken,
+  redactSecrets,
   // Tests point discovery at a local mock server. Deliberately not configurable through the
   // environment or argv, so nothing outside this process can redirect the token elsewhere.
   _test: { setPlexTvResourcesUrl(url) { plexTvResourcesUrl = url; } }

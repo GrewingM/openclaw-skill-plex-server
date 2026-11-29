@@ -20,6 +20,9 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
 - README and SKILL.md examples updated for bash and PowerShell 7; offline tests added
   (`node --test tests/`).
 - HTTP redirects are refused, so the `X-Plex-Token` header is never forwarded to another address.
+- Every request URL is built by one guard: the endpoint must be an absolute path and the result
+  must stay on the configured server's origin with no user info. Values taken from server
+  responses (search `ratingKey`) must be numeric before they go into a request path.
 - The token itself is shape-checked (8-512 visible ASCII characters, no spaces) at setup and at
   runtime; anything else is refused before it is stored or sent.
 - Server responses are redacted before they are parsed or printed: the token that was sent,
