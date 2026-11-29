@@ -1,0 +1,134 @@
+'use strict';
+// End-to-end checks that the Plex token never reaches argv, URLs, output or child processes.
+// Everything runs against a local mock server; no Plex account or network access is needed.
+const test = require('node:test');
+const assert = require('node:assert');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { startMock } = require('./helpers/mock-plex');
+
+const ROOT = path.join(__dirname, '..');
+const RUN = path.join(__dirname, 'helpers', 'run-cli.js');
+const SPY = path.join(__dirname, 'helpers', 'spy-child.js');
+const SENTINEL = 'SENTINELtok3nZQ9x7';
+
+let mock;
+let home;
+test.before(async () => { mock = await startMock(); });
+test.after(async () => { await mock.close(); });
+test.beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'plex-test-'));
+  mock.requests.length = 0;
+});
+
+// Run the CLI with a temporary home directory, the child_process spy and optional stdin.
+function run(args, { env = {}, stdin = null } = {}) {
+  const spyFile = path.join(home, 'spy.jsonl');
+  const childEnv = { ...process.env, HOME: home, USERPROFILE: home, SPY_FILE: spyFile, ...env };
+  delete childEnv.PLEX_TOKEN;
+  if (env.PLEX_TOKEN) childEnv.PLEX_TOKEN = env.PLEX_TOKEN;
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, ['--require', SPY, RUN, `${mock.base}/api/resources`, ...args],
+      { env: childEnv, cwd: ROOT });
+    let stdout = '';
+    let stderr = '';
+    p.stdout.on('data', d => { stdout += d; });
+    p.stderr.on('data', d => { stderr += d; });
+    if (stdin !== null) p.stdin.end(stdin); else p.stdin.end();
+    p.on('close', (code) => {
+      const spawned = fs.existsSync(spyFile)
+        ? fs.readFileSync(spyFile, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
+      resolve({ code, stdout, stderr, spawned });
+    });
+  });
+}
+
+function assertNoLeak(r, token = SENTINEL) {
+  assert.ok(!r.stdout.includes(token), 'token in stdout');
+  assert.ok(!r.stderr.includes(token), 'token in stderr');
+  for (const c of r.spawned) {
+    assert.notStrictEqual(c.cmd, 'curl', 'curl must not be used');
+    assert.ok(!c.args.some(a => String(a).includes(token)), `token in argv of ${c.cmd}`);
+    assert.ok(!c.envKeys.includes('PLEX_TOKEN'), `PLEX_TOKEN inherited by ${c.cmd}`);
+    assert.ok(!c.envValues.some(v => String(v).includes(token)), `token in env of ${c.cmd}`);
+  }
+  for (const req of mock.requests) assert.ok(!req.url.includes(token), `token in URL ${req.url}`);
+}
+
+test('legacy positional token is refused and never echoed', async () => {
+  for (const args of [['discover', SENTINEL], ['setup', SENTINEL, '0'], ['configure', '10.0.0.5', SENTINEL]]) {
+    const r = await run(args);
+    assert.strictEqual(r.code, 2, args.join(' '));
+    assert.match(r.stdout, /Positional arguments are no longer accepted/);
+    assertNoLeak(r);
+    assert.strictEqual(mock.requests.length, 0);
+  }
+});
+
+test('token-like flags are refused without echoing the value', async () => {
+  const r = await run(['setup', `--plex-token=${SENTINEL}`]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stdout, /--plex-token is not supported/);
+  assertNoLeak(r);
+});
+
+test('no env, no --token-stdin, no terminal: fails fast with guidance', async () => {
+  const r = await run(['discover']);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stdout, /PLEX_TOKEN/);
+  assert.strictEqual(mock.requests.length, 0);
+});
+
+test('discover with PLEX_TOKEN sends it only in the X-Plex-Token header', async () => {
+  const r = await run(['discover'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).count, 1);
+  assert.strictEqual(mock.requests.length, 1);
+  assert.strictEqual(mock.requests[0].token, SENTINEL);
+  assertNoLeak(r);
+});
+
+test('setup --token-stdin reads the first line and strips CRLF', async () => {
+  const r = await run(['setup', '--server', '0', '--token-stdin'], { stdin: `${SENTINEL}\r\n` });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assert.strictEqual(mock.requests[0].token, SENTINEL);
+  const out = JSON.parse(r.stdout);
+  assert.strictEqual(out.plex_token, '***');
+  assert.strictEqual(out.plex_url, 'http://127.0.0.1:32400');
+  assertNoLeak(r);
+});
+
+test('runtime commands use the stored token, env overrides it, adb never sees it', async () => {
+  // configure points the server at the mock
+  let r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'],
+    { stdin: SENTINEL });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assertNoLeak(r);
+
+  mock.requests.length = 0;
+  r = await run(['plex-status']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).friendlyName, 'Test Server');
+  assert.deepStrictEqual(mock.requests.map(q => q.token), [SENTINEL]);
+  assertNoLeak(r);
+
+  const other = 'OTHERtok3nFromEnv';
+  mock.requests.length = 0;
+  r = await run(['health'], { env: { PLEX_TOKEN: other } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.ok(mock.requests.length >= 2);
+  assert.ok(mock.requests.every(q => q.token === other));
+  assert.ok(r.spawned.some(c => c.cmd === 'adb'), 'health should call adb');
+  assertNoLeak(r, other);
+  assertNoLeak(r, SENTINEL);
+});
+
+test('unreachable server does not leak the token in errors', async () => {
+  let r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', 'http://127.0.0.1:9', '--token-stdin'],
+    { stdin: SENTINEL });
+  assert.strictEqual(r.code, 0);
+  r = await run(['plex-status']);
+  assertNoLeak(r);
+});

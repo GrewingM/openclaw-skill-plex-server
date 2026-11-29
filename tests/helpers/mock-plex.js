@@ -1,0 +1,41 @@
+'use strict';
+// Local stand-in for plex.tv/api/resources and a Plex Media Server. Records every request.
+const http = require('http');
+
+const RESOURCES_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<MediaContainer size="1">
+<Device name="Test Server" product="Plex Media Server" productVersion="1.40.0" platform="Linux" provides="server" owned="1">
+<Connection protocol="http" address="127.0.0.1" port="32400" uri="http://127.0.0.1:32400" local="1"/>
+</Device>
+</MediaContainer>`;
+
+function startMock() {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push({ method: req.method, url: req.url, token: req.headers['x-plex-token'] || null });
+    const json = (obj) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(obj)); };
+    const path = req.url.split('?')[0];
+    if (path === '/api/resources') {
+      if (!req.headers['x-plex-token']) { res.statusCode = 401; res.end('unauthorized'); return; }
+      res.setHeader('Content-Type', 'application/xml');
+      res.end(RESOURCES_XML);
+    } else if (path === '/') {
+      json({ MediaContainer: { friendlyName: 'Test Server', version: '1.40.0', platform: 'Linux', size: 0 } });
+    } else if (path === '/status/sessions') {
+      json({ MediaContainer: { Metadata: [] } });
+    } else if (path === '/search') {
+      json({ MediaContainer: { Metadata: [] } });
+    } else {
+      res.statusCode = 404;
+      res.end('not found');
+    }
+  });
+  return new Promise(resolve => {
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({ base: `http://127.0.0.1:${port}`, requests, close: () => new Promise(r => server.close(r)) });
+    });
+  });
+}
+
+module.exports = { startMock };

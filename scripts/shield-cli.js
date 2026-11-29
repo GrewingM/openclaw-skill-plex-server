@@ -2,19 +2,27 @@
 /**
  * Nvidia Shield & Plex Media Server CLI
  * Usage: node shield-cli.js <command> [args]
+ *
+ * The Plex token never goes on the command line or into a URL. It comes from the PLEX_TOKEN
+ * environment variable, a hidden prompt, or stdin (--token-stdin), and is sent to Plex only in
+ * the X-Plex-Token request header. Requires Node.js 18+ (built-in fetch).
  */
 
-const { execSync, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { SecretInputError, resolveSecret, envWithout } = require('./secret-input');
 
 const CONFIG_DIR = path.join(os.homedir(), '.openclaw', 'shield');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
+const TOKEN_ENV = 'PLEX_TOKEN';
+const HTTP_TIMEOUT_MS = 15000;
+let plexTvResourcesUrl = 'https://plex.tv/api/resources';
 
-if (!fs.existsSync(CONFIG_DIR)) {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-}
+const TOKEN_HELP = `No Plex token available. Set the ${TOKEN_ENV} environment variable, run this command `
+  + 'yourself in a terminal to get a hidden prompt, or pipe the token in with --token-stdin. '
+  + 'Never put the token on the command line or in chat.';
 
 function loadConfig() {
   if (fs.existsSync(CONFIG_FILE)) {
@@ -24,8 +32,19 @@ function loadConfig() {
 }
 
 function saveConfig(config) {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
   fs.chmodSync(CONFIG_FILE, 0o600);
+}
+
+// Token for normal commands: environment first, then the stored config.
+function runtimeToken(config) {
+  return process.env[TOKEN_ENV] || config.plex_token || null;
+}
+
+// adb never needs the Plex token, so child processes don't inherit it.
+function childEnv() {
+  return envWithout([TOKEN_ENV]);
 }
 
 function adb(args) {
@@ -33,7 +52,8 @@ function adb(args) {
   const target = `${config.shield_ip}:${config.adb_port}`;
   const result = spawnSync('adb', ['-s', target, ...args], {
     encoding: 'utf8',
-    timeout: 15000
+    timeout: 15000,
+    env: childEnv()
   });
   return { stdout: result.stdout?.trim() || '', stderr: result.stderr?.trim() || '', status: result.status };
 }
@@ -45,7 +65,7 @@ function adbShell(cmd) {
 function adbConnect() {
   const config = loadConfig();
   const target = `${config.shield_ip}:${config.adb_port}`;
-  const result = spawnSync('adb', ['connect', target], { encoding: 'utf8', timeout: 10000 });
+  const result = spawnSync('adb', ['connect', target], { encoding: 'utf8', timeout: 10000, env: childEnv() });
   const out = (result.stdout + result.stderr).trim();
   if (out.includes('connected') || out.includes('already connected')) {
     return { connected: true, message: out };
@@ -53,15 +73,72 @@ function adbConnect() {
   return { connected: false, message: out };
 }
 
-function plexApi(endpoint, method = 'GET', rawXml = false) {
-  const config = loadConfig();
-  const url = `${config.plex_url}${endpoint}${endpoint.includes('?') ? '&' : '?'}X-Plex-Token=${config.plex_token}`;
-  const args = ['-s', '-X', method, url];
-  if (!rawXml) {
-    args.push('-H', 'Accept: application/json');
+// One HTTP request with the token in a header. Never throws: network errors come back as
+// { stdout: '', status: 0 } so callers keep their existing "could not parse" handling.
+async function httpRequest(url, token, { method = 'GET', accept } = {}) {
+  const headers = { 'X-Plex-Token': token };
+  if (accept) headers.Accept = accept;
+  try {
+    const res = await fetch(url, { method, headers, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    return { stdout: (await res.text()).trim(), stderr: '', status: res.status };
+  } catch (e) {
+    return { stdout: '', stderr: e.message, status: 0 };
   }
-  const result = spawnSync('curl', args, { encoding: 'utf8', timeout: 15000 });
-  return { stdout: result.stdout?.trim() || '', stderr: result.stderr?.trim() || '', status: result.status };
+}
+
+async function plexApi(endpoint, method = 'GET', rawXml = false) {
+  const config = loadConfig();
+  return httpRequest(`${config.plex_url}${endpoint}`, runtimeToken(config), {
+    method,
+    accept: rawXml ? undefined : 'application/json'
+  });
+}
+
+// List the account's devices from plex.tv. Returns the XML text or throws with a token-free message.
+async function fetchResources(token) {
+  const result = await httpRequest(plexTvResourcesUrl, token);
+  if (result.status === 401) throw new Error('plex.tv rejected the token (HTTP 401).');
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(result.status ? `plex.tv returned HTTP ${result.status}.` : `Could not reach plex.tv: ${result.stderr}`);
+  }
+  return result.stdout;
+}
+
+/**
+ * Parse flags for discover/setup/configure. Positional arguments are refused outright: in
+ * earlier versions the first one was the Plex token, and it must never be accepted (or echoed).
+ */
+function parseSetupArgs(args, allowed) {
+  const out = { tokenStdin: false };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith('--')) {
+      throw new SecretInputError('Positional arguments are no longer accepted here. The Plex token is never '
+        + `passed as an argument: set ${TOKEN_ENV}, run the command in a terminal for a hidden prompt, `
+        + 'or use --token-stdin. Other options are flags, see the usage text.');
+    }
+    const name = a.split('=')[0]; // never print what follows "="
+    if (name === '--token-stdin' && allowed.includes(name)) { out.tokenStdin = true; continue; }
+    if (/token/i.test(name)) {
+      throw new SecretInputError(`${name} is not supported. The Plex token is never passed as an argument; `
+        + `set ${TOKEN_ENV} or use --token-stdin.`);
+    }
+    if (!allowed.includes(name)) throw new SecretInputError(`Unknown option ${name}.`);
+    const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i];
+    if (value === undefined || value === '') throw new SecretInputError(`${name} needs a value.`);
+    out[name.slice(2)] = value;
+  }
+  return out;
+}
+
+async function setupToken(tokenStdin) {
+  const { value } = await resolveSecret({
+    envName: TOKEN_ENV,
+    useStdin: tokenStdin,
+    promptText: 'Plex token (input hidden): ',
+    missingHelp: TOKEN_HELP
+  });
+  return value.trim();
 }
 
 async function main() {
@@ -70,10 +147,14 @@ async function main() {
 
   if (!command) {
     console.error('Usage: node shield-cli.js <command> [args]');
+    console.error('\nThe Plex token comes from PLEX_TOKEN, a hidden prompt (run in a terminal), or --token-stdin.');
+    console.error('It is never passed as an argument.');
     console.error('\nPlex Commands (no ADB needed):');
-    console.error('  discover <plex_token>                            - List all Plex servers on account');
-    console.error('  setup <plex_token> [server_index] [shield_ip]    - Auto-discover + configure (default: first server)');
-    console.error('  configure <shield_ip> <plex_token> [plex_url]    - Manual config (skip auto-discovery)');
+    console.error('  discover [--token-stdin]                         - List all Plex servers on account');
+    console.error('  setup [--server N] [--shield-ip IP] [--token-stdin]');
+    console.error('                                                   - Auto-discover + configure (default: first server)');
+    console.error('  configure --shield-ip IP [--plex-url URL] [--token-stdin]');
+    console.error('                                                   - Manual config (skip auto-discovery)');
     console.error('  plex-status                                      - Plex server version + platform');
     console.error('  search <query>                                   - Search with full metadata');
     console.error('  format                                           - Format search JSON → readable text');
@@ -92,18 +173,19 @@ async function main() {
   }
 
   if (command === 'discover') {
-    if (args.length < 1) {
-      console.error('Usage: discover <plex_token>');
-      process.exit(1);
+    let token;
+    try {
+      const opts = parseSetupArgs(args, ['--token-stdin']);
+      token = await setupToken(opts.tokenStdin);
+    } catch (e) {
+      if (!(e instanceof SecretInputError)) throw e;
+      console.log(JSON.stringify({ error: e.message }));
+      process.exit(2);
     }
-    const token = args[0];
     console.error('🔍 Discovering Plex servers...');
     try {
-      const discoverResult = spawnSync('curl', [
-        '-s', `https://plex.tv/api/resources?X-Plex-Token=${token}`
-      ], { encoding: 'utf8', timeout: 15000 });
-      const xml = discoverResult.stdout;
-      
+      const xml = await fetchResources(token);
+
       // Split by Device blocks to correctly associate connections
       const deviceBlocks = xml.split(/<Device /).slice(1); // skip XML header
       const servers = [];
@@ -163,40 +245,38 @@ async function main() {
   }
 
   if (command === 'configure' || command === 'setup') {
-    if (args.length < 1) {
-      console.error('Usage: setup <plex_token> [server_index] [shield_ip]');
-      console.error('  Auto-discovers Plex server via plex.tv API');
-      console.error('  server_index: pick a specific server (0 = first, default)');
-      console.error('Usage: discover <plex_token>');
-      console.error('  List all Plex servers on your account');
-      console.error('Usage: configure <shield_ip> <plex_token> [plex_url]');
-      console.error('  Manual configuration (skip auto-discovery)');
-      process.exit(1);
-    }
-    
+    const allowed = command === 'configure'
+      ? ['--shield-ip', '--plex-url', '--token-stdin']
+      : ['--server', '--shield-ip', '--token-stdin'];
+    let opts;
     const config = loadConfig();
-    config.plex_token = args[0];
-    
+    try {
+      opts = parseSetupArgs(args, allowed);
+      if (command === 'configure' && !opts['shield-ip']) {
+        throw new SecretInputError('configure requires --shield-ip IP (and optionally --plex-url URL).');
+      }
+      if (command === 'setup' && opts.server !== undefined && !/^\d+$/.test(opts.server)) {
+        throw new SecretInputError('--server must be a server index (0 = first).');
+      }
+      config.plex_token = await setupToken(opts.tokenStdin);
+    } catch (e) {
+      if (!(e instanceof SecretInputError)) throw e;
+      console.log(JSON.stringify({ error: e.message }));
+      process.exit(2);
+    }
+
     if (command === 'configure') {
       // Manual: user provides IP
-      if (args.length < 2) {
-        console.error('configure requires: <shield_ip> <plex_token> [plex_url]');
-        process.exit(1);
-      }
-      config.shield_ip = args[1];
-      config.plex_url = args[2] || `http://${args[1]}:32400`;
+      config.shield_ip = opts['shield-ip'];
+      config.plex_url = opts['plex-url'] || `http://${opts['shield-ip']}:32400`;
     } else {
       // setup: auto-discover Plex server
-      const serverIndex = parseInt(args[1]) || 0;
-      const shieldIp = args[1] && isNaN(parseInt(args[1])) ? args[1] : args[2];
-      
+      const serverIndex = parseInt(opts.server, 10) || 0;
+      const shieldIp = opts['shield-ip'];
+
       console.error('🔍 Discovering Plex servers...');
       try {
-        const discoverResult = spawnSync('curl', [
-          '-s', `https://plex.tv/api/resources?X-Plex-Token=${config.plex_token}`
-        ], { encoding: 'utf8', timeout: 15000 });
-        
-        const xml = discoverResult.stdout;
+        const xml = await fetchResources(config.plex_token);
         
         // Find all owned server devices
         const serverRegex = /<Device[^>]*name="([^"]+)"[^>]*provides="[^"]*server[^"]*"[^>]*owned="1"[^>]*>/g;
@@ -223,7 +303,7 @@ async function main() {
         
         if (serverIndex >= servers.length) {
           console.error(`❌ Server index ${serverIndex} out of range. Found ${servers.length} server(s).`);
-          console.error('Run: node shield-cli.js discover <token> to see all servers.');
+          console.error('Run: node shield-cli.js discover   to see all servers.');
           process.exit(1);
         }
         
@@ -265,7 +345,7 @@ async function main() {
         }
       } catch (e) {
         console.error(`❌ Auto-discovery failed: ${e.message}`);
-        console.error('Use configure <shield_ip> <plex_token> for manual setup.');
+        console.error('Use configure --shield-ip IP for manual setup.');
         process.exit(1);
       }
     }
@@ -276,15 +356,19 @@ async function main() {
   }
 
   const config = loadConfig();
-  if (!config.plex_token) {
-    console.error('Error: Not configured. Run: node shield-cli.js setup <plex_token>');
+  if (!runtimeToken(config)) {
+    console.error(`Error: ${TOKEN_HELP} Then run: node shield-cli.js setup`);
     process.exit(1);
   }
-  
+  if (!config.plex_url) {
+    console.error('Error: Not configured. Run: node shield-cli.js setup');
+    process.exit(1);
+  }
+
   // Commands that need ADB
   const adbCommands = ['connect', 'adb-health', 'reboot', 'restart-plex'];
   if (adbCommands.includes(command) && !config.shield_ip) {
-    console.error('Error: Shield IP not configured. Run: node shield-cli.js setup <plex_token> <shield_ip>');
+    console.error('Error: Shield IP not configured. Run: node shield-cli.js setup --shield-ip IP');
     process.exit(1);
   }
 
@@ -322,7 +406,7 @@ async function main() {
         }
 
         // Plex health
-        const plexStatus = plexApi('/');
+        const plexStatus = await plexApi('/');
         try {
           const status = JSON.parse(plexStatus.stdout);
           output.plex = {
@@ -336,7 +420,7 @@ async function main() {
         }
 
         // Plex sessions
-        const sessions = plexApi('/status/sessions');
+        const sessions = await plexApi('/status/sessions');
         try {
           const sess = JSON.parse(sessions.stdout);
           output.active_sessions = (sess.MediaContainer?.Metadata || []).map(s => ({
@@ -373,7 +457,7 @@ async function main() {
       }
 
       case 'plex-status': {
-        const result = plexApi('/');
+        const result = await plexApi('/');
         try {
           const status = JSON.parse(result.stdout);
           console.log(JSON.stringify({
@@ -390,7 +474,7 @@ async function main() {
       }
 
       case 'sessions': {
-        const result = plexApi('/status/sessions');
+        const result = await plexApi('/status/sessions');
         try {
           const data = JSON.parse(result.stdout);
           const sessions = (data.MediaContainer?.Metadata || []).map(s => ({
@@ -415,7 +499,7 @@ async function main() {
       }
 
       case 'libraries': {
-        const result = plexApi('/library/sections');
+        const result = await plexApi('/library/sections');
         try {
           const data = JSON.parse(result.stdout);
           const libs = (data.MediaContainer?.Directory || []).map(d => ({
@@ -437,7 +521,7 @@ async function main() {
           console.error('Usage: search <query>');
           process.exit(1);
         }
-        const result = plexApi(`/search?query=${encodeURIComponent(query)}`);
+        const result = await plexApi(`/search?query=${encodeURIComponent(query)}`);
         try {
           const data = JSON.parse(result.stdout);
           const items = data.MediaContainer?.Metadata || [];
@@ -458,7 +542,7 @@ async function main() {
             // Get detailed metadata for local items
             if (isLocal && r.ratingKey) {
               try {
-                const metaResult = plexApi(`/library/metadata/${r.ratingKey}`);
+                const metaResult = await plexApi(`/library/metadata/${r.ratingKey}`);
                 const meta = JSON.parse(metaResult.stdout);
                 const m = meta.MediaContainer?.Metadata?.[0];
                 if (m) {
@@ -488,7 +572,7 @@ async function main() {
                   
                   // Fetch XML for stream details (languages)
                   try {
-                    const xmlResult = plexApi(`/library/metadata/${r.ratingKey}`, 'GET', true);
+                    const xmlResult = await plexApi(`/library/metadata/${r.ratingKey}`, 'GET', true);
                     const xml = xmlResult.stdout;
                     const streamRegex = /<Stream[^>]*streamType="(\d+)"[^>]*codec="([^"]+)"[^>]*language="([^"]+)"[^>]*displayTitle="([^"]*)"[^>]*>/g;
                     let smatch;
@@ -521,13 +605,13 @@ async function main() {
           console.error('Usage: scan <section_id>');
           process.exit(1);
         }
-        const result = plexApi(`/library/sections/${sectionId}/refresh`, 'PUT');
+        const result = await plexApi(`/library/sections/${sectionId}/refresh`, 'PUT');
         console.log(JSON.stringify({ status: 'scan_started', section_id: sectionId, response: result.status }));
         break;
       }
 
       case 'recently-added': {
-        const result = plexApi('/library/recentlyAdded');
+        const result = await plexApi('/library/recentlyAdded');
         try {
           const data = JSON.parse(result.stdout);
           const items = (data.MediaContainer?.Metadata || []).slice(0, 20).map(r => ({
@@ -545,7 +629,7 @@ async function main() {
       }
 
       case 'updater-status': {
-        const result = plexApi('/updater/status');
+        const result = await plexApi('/updater/status');
         console.log(result.stdout || JSON.stringify({ status: 'no_update_info' }));
         break;
       }
@@ -686,7 +770,20 @@ async function main() {
   }
 }
 
-main().catch(err => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  main,
+  parseSetupArgs,
+  fetchResources,
+  plexApi,
+  runtimeToken,
+  // Tests point discovery at a local mock server. Deliberately not configurable through the
+  // environment or argv, so nothing outside this process can redirect the token elsewhere.
+  _test: { setPlexTvResourcesUrl(url) { plexTvResourcesUrl = url; } }
+};

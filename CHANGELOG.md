@@ -1,0 +1,25 @@
+# Changelog
+
+## 1.1.0 (2026-11-29)
+
+Security: the Plex token no longer goes on the command line, into URLs or into chat.
+
+- **Breaking:** `discover`, `setup` and `configure` no longer take the token as an argument. The token
+  comes from the `PLEX_TOKEN` environment variable, a hidden prompt in a terminal, or stdin with
+  `--token-stdin`. Without any of these, the command exits with code 2 instead of waiting for input.
+- **Breaking:** the other setup arguments are flags now: `setup [--server N] [--shield-ip IP]`,
+  `configure --shield-ip IP [--plex-url URL]`. Old positional calls are refused with a message that
+  never repeats the arguments.
+- Plex API and plex.tv requests use Node's built-in `fetch` with the token in the `X-Plex-Token`
+  header. `curl` is no longer used, so the token no longer appears in process listings or URLs.
+- `PLEX_TOKEN`, when set, takes precedence over the token stored in `config.json`. Existing config
+  files keep working unchanged.
+- `adb` child processes no longer inherit `PLEX_TOKEN`.
+- SKILL.md: the agent must never ask for the token in chat; `PLEX_TOKEN` is declared as a secret in
+  `metadata.openclaw.config`, and Node is declared under `requires.bins`.
+- README and SKILL.md examples updated for bash and PowerShell 7; offline tests added
+  (`node --test tests/`).
+
+## 1.0.1
+
+- Version published on ClawHub and covered by the security audit.
