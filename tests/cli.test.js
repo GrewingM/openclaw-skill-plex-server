@@ -290,6 +290,22 @@ test('--token-stdin does not wait for EOF: a writer that keeps its pipe open doe
   assert.strictEqual(mock.requests[0].token, SENTINEL);
 });
 
+test('a whitespace-only plex_token in a legacy config counts as missing', async () => {
+  const dir = path.join(home, '.openclaw', 'shield');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    shield_ip: '127.0.0.1', adb_port: 5555, plex_token: '   ', plex_url: mock.base
+  }));
+  let r = await run(['plex-status']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /No Plex token available/);
+  assert.strictEqual(mock.requests.length, 0, 'no request with a blank token');
+  // PLEX_TOKEN still works on top of such a config
+  r = await run(['plex-status'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(mock.requests.map(q => q.token), [SENTINEL]);
+});
+
 test('a legacy plex_url with one trailing slash keeps working', async () => {
   const dir = path.join(home, '.openclaw', 'shield');
   fs.mkdirSync(dir, { recursive: true });

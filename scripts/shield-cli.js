@@ -42,10 +42,11 @@ function saveConfig(config) {
 }
 
 // Token for normal commands: environment first, then the stored config. A blank or
-// whitespace-only PLEX_TOKEN counts as unset, as it does during setup.
+// whitespace-only value from either source counts as unset, as it does during setup.
 function runtimeToken(config) {
   const fromEnv = (process.env[TOKEN_ENV] || '').trim();
-  return fromEnv || config.plex_token || null;
+  const stored = typeof config.plex_token === 'string' ? config.plex_token.trim() : '';
+  return fromEnv || stored || null;
 }
 
 // adb never needs the Plex token, so child processes don't inherit it.
