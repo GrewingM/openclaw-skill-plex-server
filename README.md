@@ -96,6 +96,15 @@ bw get password "Plex token" | node scripts/shield-cli.js setup --token-stdin
 
 That's it! No username, no password — the token is the universal key for all Plex API calls.
 
+`setup` stores the chosen server's HTTPS address (`https://…plex.direct:32400`). If the server
+offers only plain HTTP, it stops and explains; `--allow-http` accepts plain HTTP, but the token then
+travels unencrypted on your network, so turn on "Secure connections" in Plex instead when you can.
+`setup` configures ADB only when you pass `--shield-ip`.
+
+> **Upgrading to 1.2.0:** existing `config.json` files keep working. Re-running `setup` now picks
+> HTTPS and no longer copies the Plex server's address into `shield_ip`: add `--shield-ip` if you
+> use the Shield commands, and `--allow-http` if your server has no HTTPS connection.
+
 > **Upgrading from 1.0.x:** the token can no longer be passed as an argument (`discover <token>`, `setup <token> ...`, `configure <ip> <token>`). Existing `config.json` files keep working unchanged; only re-running setup uses the new syntax above.
 
 ## Usage
@@ -174,6 +183,14 @@ If your Plex server runs on an Nvidia Shield TV, you can enable device managemen
    ```
    A dialog will appear on your Shield TV — check **"Always allow from this computer"** and click **OK**.
 
+> **What this grants.** Network debugging gives full shell access to the Shield to any computer
+> it has authorized: install and remove apps, read app data, reboot. "Always allow" stores this
+> computer's ADB key on the Shield, so the access stays until you revoke it, and anyone who gets
+> that key (`~/.android/adbkey`) gets the same access. Enable it only on a trusted home network,
+> keep the ADB port off the internet, and when you stop using the ADB commands, turn off
+> **Debugging over network** and use **Revoke USB debugging authorizations** in Developer options.
+> The skill only runs the four ADB commands listed below, and only when you ask for them.
+
 ### Configure with ADB
 
 ```bash
@@ -226,7 +243,7 @@ Search uses three Plex API calls per local result:
 2. `/library/metadata/<id>` (JSON) — quality metadata: resolution, codec, bitrate, container, file size, duration, studio, rating, genres
 3. `/library/metadata/<id>` (XML) — stream-level details: audio language, subtitle language, codec per track
 
-The `format` command renders this into human-readable text with emoji, suitable for any chat platform (Discord, WhatsApp, Telegram, etc.).
+The `format` command renders this into human-readable text with emoji, suitable for any chat platform (Discord, WhatsApp, Telegram, etc.). Labels are Italian by default; use `format --lang en` or set `PLEX_FORMAT_LANG=en` for English.
 
 ## Troubleshooting
 

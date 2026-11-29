@@ -2,10 +2,25 @@
 // Local stand-in for plex.tv/api/resources and a Plex Media Server. Records every request.
 const http = require('http');
 
+// Like a real account: a player and a friend's server (not owned) come before ours, and each
+// device lists its own connections. Ours offers local HTTP, local HTTPS (plex.direct) and remote
+// HTTPS; the second owned server offers plain HTTP only.
 const RESOURCES_XML = `<?xml version="1.0" encoding="UTF-8"?>
-<MediaContainer size="1">
+<MediaContainer size="4">
+<Device name="Living Room TV" product="Plex for Android (TV)" provides="client,player" owned="1">
+<Connection protocol="http" address="10.9.9.9" port="32500" uri="http://10.9.9.9:32500" local="1"/>
+</Device>
+<Device name="Friend Server" product="Plex Media Server" provides="server" owned="0" accessToken="FRIENDaccessTOKEN77">
+<Connection protocol="https" address="10.8.8.8" port="32400" uri="https://10-8-8-8.friend0000.plex.direct:32400" local="1"/>
+<Connection protocol="http" address="10.8.8.8" port="32400" uri="http://10.8.8.8:32400" local="1"/>
+</Device>
 <Device name="Test Server" product="Plex Media Server" productVersion="1.40.0" platform="Linux" provides="server" owned="1" accessToken="SERVERaccessTOKEN99">
 <Connection protocol="http" address="127.0.0.1" port="32400" uri="http://127.0.0.1:32400" local="1"/>
+<Connection protocol="https" address="203.0.113.5" port="32400" uri="https://203-0-113-5.abc123.plex.direct:32400" local="0" relay="0"/>
+<Connection protocol="https" address="127.0.0.1" port="32400" uri="https://127-0-0-1.abc123.plex.direct:32400" local="1" relay="0"/>
+</Device>
+<Device name="Second Server" product="Plex Media Server" productVersion="1.40.0" platform="Windows" provides="server" owned="1">
+<Connection protocol="http" address="192.168.1.20" port="32400" uri="http://192.168.1.20:32400" local="1"/>
 </Device>
 </MediaContainer>`;
 
