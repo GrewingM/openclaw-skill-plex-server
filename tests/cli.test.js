@@ -345,6 +345,39 @@ test('tokens that are too short or contain spaces are refused before anything is
   assert.strictEqual(mock.requests.length, 0);
 });
 
+test('token shape: URL-safe characters only; JWT-style tokens are accepted', async () => {
+  for (const bad of ['abc+def/ghi=', 'quote"token1', 'amp&token123', 'ümlauttoken1']) {
+    const r = await run(['discover'], { env: { PLEX_TOKEN: bad } });
+    assert.strictEqual(r.code, 2, bad);
+    assert.match(r.stdout, /does not look like a Plex token/);
+    assert.ok(!r.stdout.includes(bad));
+  }
+  assert.strictEqual(mock.requests.length, 0);
+  const jwt = 'eyJhbGciOiJ.eyJzdWIiOi-_x.c2lnbmF0dXJl~1';
+  const r = await run(['discover'], { env: { PLEX_TOKEN: jwt } });
+  assert.strictEqual(r.code, 0, r.stdout);
+  assert.strictEqual(mock.requests[0].token, jwt);
+});
+
+test('redactSecrets covers the sent token, token fields and error text', () => {
+  const { redactSecrets } = require('../scripts/shield-cli.js');
+  const t = 'SENTINELtok3nZQ9x7';
+  const out = redactSecrets(`a ${t} <User token="u1secret"/> {"token":"j2secret"} X-Plex-Token: h3secret`, t);
+  for (const s of [t, 'u1secret', 'j2secret', 'h3secret']) assert.ok(!out.includes(s), s);
+  // "token" inside other words is left alone
+  assert.strictEqual(redactSecrets('tokenizer="x"', t), 'tokenizer="x"');
+});
+
+test('--plex-url must also be a URL that parses (no malformed IPv6 literals)', async () => {
+  for (const url of ['http://[.]', 'http://[:::::]:32400', 'http://[1]']) {
+    const r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', url, '--token-stdin'], { stdin: `${SENTINEL}\n` });
+    assert.strictEqual(r.code, 2, url);
+    assert.match(r.stdout, /--plex-url must be/);
+  }
+  const ok = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', 'http://[::1]:32400', '--token-stdin'], { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(ok.code, 0, ok.stdout);
+});
+
 test('buildPlexUrl keeps every request on the configured server', () => {
   const { buildPlexUrl } = require('../scripts/shield-cli.js');
   const base = 'http://10.0.0.5:32400';

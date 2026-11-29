@@ -100,8 +100,8 @@ function redactSecrets(text, token) {
   if (typeof token === 'string' && token.length >= 8) out = out.split(token).join('***');
   return out
     .replace(/(X-Plex-Token["']?\s*[:=]\s*["']?)[^&"'<>\s,;}]+/gi, '$1***')
-    .replace(/((?:accessToken|authToken|authenticationToken)\s*=\s*")[^"]*"/gi, '$1***"')
-    .replace(/("(?:accessToken|authToken|authenticationToken)"\s*:\s*")[^"]*"/gi, '$1***"');
+    .replace(/(\b(?:accessToken|authToken|authenticationToken|token)\s*=\s*")[^"]*"/gi, '$1***"')
+    .replace(/("(?:accessToken|authToken|authenticationToken|token)"\s*:\s*")[^"]*"/gi, '$1***"');
 }
 
 async function httpRequest(url, token, { method = 'GET', accept } = {}) {
@@ -112,7 +112,7 @@ async function httpRequest(url, token, { method = 'GET', accept } = {}) {
     return { stdout: redactSecrets((await res.text()).trim(), token), stderr: '', status: res.status };
   } catch (e) {
     const redirected = /redirect/i.test(String(e.cause?.message || ''));
-    return { stdout: '', stderr: redirected ? REDIRECT_REFUSED : e.message, status: 0 };
+    return { stdout: '', stderr: redirected ? REDIRECT_REFUSED : redactSecrets(String(e.message), token), status: 0 };
   }
 }
 
@@ -179,7 +179,14 @@ function isPlexUrl(value) {
   const m = /^https?:\/\/([^/?#@:\s]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?$/.exec(value);
   if (!m) return false;
   if (m[2] !== undefined && !isPort(m[2])) return false;
-  return m[1].startsWith('[') || isHost(m[1]);
+  if (!m[1].startsWith('[') && !isHost(m[1])) return false;
+  // It must also be a URL fetch can use (this catches malformed IPv6 literals such as "[.]").
+  try {
+    const url = new URL(value);
+    return url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password;
+  } catch (_) {
+    return false;
+  }
 }
 
 /**
@@ -227,12 +234,13 @@ async function setupToken(tokenStdin) {
   return token;
 }
 
-// Plex tokens are about 20 visible ASCII characters. The shape check also guarantees every
-// accepted token is long enough for redactSecrets() to remove it from responses.
-const TOKEN_SHAPE_HELP = 'That does not look like a Plex token (8-512 visible characters, no spaces). '
+// Plex tokens (classic ~20-character tokens and JWT-style ones) use only URL-safe characters.
+// Requiring that shape guarantees every accepted token is long enough for redactSecrets() and
+// looks the same in a response whether it appears raw, URL-encoded, JSON- or XML-escaped.
+const TOKEN_SHAPE_HELP = 'That does not look like a Plex token (8-512 letters, digits, ".", "_", "~" or "-"). '
   + 'Nothing was stored or sent.';
 function isTokenShape(token) {
-  return typeof token === 'string' && /^[\x21-\x7e]{8,512}$/.test(token);
+  return typeof token === 'string' && /^[A-Za-z0-9._~-]{8,512}$/.test(token);
 }
 
 async function main() {
@@ -469,7 +477,7 @@ async function main() {
   }
   if (!isTokenShape(runtimeToken(config))) {
     console.error(`Error: the Plex token (${TOKEN_ENV} or config.json) does not look like a Plex token `
-      + '(8-512 visible characters, no spaces). Nothing was sent.');
+      + '(8-512 letters, digits, ".", "_", "~" or "-"). Nothing was sent.');
     process.exit(1);
   }
   if (!config.plex_url) {

@@ -23,8 +23,11 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
 - Every request URL is built by one guard: the endpoint must be an absolute path and the result
   must stay on the configured server's origin with no user info. Values taken from server
   responses (search `ratingKey`) must be numeric before they go into a request path.
-- The token itself is shape-checked (8-512 visible ASCII characters, no spaces) at setup and at
-  runtime; anything else is refused before it is stored or sent.
+- The token itself is shape-checked (8-512 URL-safe characters: letters, digits, `.`, `_`, `~`,
+  `-`, which covers classic and JWT-style Plex tokens) at setup and at runtime; anything else is
+  refused before it is stored or sent. Such a token looks the same raw, URL-encoded or escaped,
+  so redaction always finds it; error text is redacted too, and so are `token` fields.
+- `--plex-url` must also parse as a URL (malformed IPv6 literals are refused).
 - Server responses are redacted before they are parsed or printed: the token that was sent,
   `X-Plex-Token=` values (Plex puts them in update download links) and `accessToken` fields
   become `***`, so commands like `updater-status` or a "could not parse" error never print a token.
