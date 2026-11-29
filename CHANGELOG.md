@@ -22,7 +22,10 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
 - HTTP redirects are refused, so the `X-Plex-Token` header is never forwarded to another address.
 - `--server`, `--shield-ip` and `--plex-url` refuse a missing value or one starting with `-`, without
   repeating it.
-- A blank or whitespace-only token (environment, stdin or prompt) counts as missing.
+- A blank or whitespace-only token (environment, stdin or prompt) counts as missing. On normal
+  commands, a blank `PLEX_TOKEN` counts as unset and the stored token is used.
+- `--token-stdin` is accepted only as the exact argument; `--token-stdin=...` is refused (exit 2)
+  without repeating the value.
 - Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
   paste keeps the pasted text and drops the markers.
 

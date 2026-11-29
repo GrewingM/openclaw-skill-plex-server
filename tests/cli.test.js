@@ -75,6 +75,33 @@ test('token-like flags are refused without echoing the value', async () => {
   assertNoLeak(r);
 });
 
+test('--token-stdin=VALUE is refused (exact flag only) and the value is not echoed', async () => {
+  for (const cmd of ['discover', 'setup']) {
+    const r = await run([cmd, `--token-stdin=${SENTINEL}`], { stdin: 'otherTok\n' });
+    assert.strictEqual(r.code, 2, cmd);
+    assert.match(r.stdout, /--token-stdin takes no value/);
+    assertNoLeak(r);
+  }
+  assert.strictEqual(mock.requests.length, 0);
+  assert.ok(!fs.existsSync(path.join(home, '.openclaw', 'shield', 'config.json')));
+});
+
+test('a blank PLEX_TOKEN at runtime counts as unset', async () => {
+  // nothing stored: the usual not-configured error
+  let r = await run(['plex-status'], { env: { PLEX_TOKEN: '   ' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /PLEX_TOKEN/);
+  assert.strictEqual(mock.requests.length, 0);
+  // stored token: a blank variable falls back to it
+  r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'],
+    { stdin: SENTINEL });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  r = await run(['plex-status'], { env: { PLEX_TOKEN: ' \t ' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(mock.requests.map(q => q.token), [SENTINEL]);
+  assertNoLeak(r);
+});
+
 test('no env, no --token-stdin, no terminal: fails fast with guidance', async () => {
   const r = await run(['discover']);
   assert.strictEqual(r.code, 2);

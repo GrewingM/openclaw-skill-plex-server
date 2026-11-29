@@ -37,9 +37,11 @@ function saveConfig(config) {
   fs.chmodSync(CONFIG_FILE, 0o600);
 }
 
-// Token for normal commands: environment first, then the stored config.
+// Token for normal commands: environment first, then the stored config. A blank or
+// whitespace-only PLEX_TOKEN counts as unset, as it does during setup.
 function runtimeToken(config) {
-  return process.env[TOKEN_ENV] || config.plex_token || null;
+  const fromEnv = (process.env[TOKEN_ENV] || '').trim();
+  return fromEnv || config.plex_token || null;
 }
 
 // adb never needs the Plex token, so child processes don't inherit it.
@@ -123,10 +125,12 @@ function parseSetupArgs(args, allowed) {
         + `passed as an argument: set ${TOKEN_ENV}, run the command in a terminal for a hidden prompt, `
         + 'or use --token-stdin. Other options are flags, see the usage text.');
     }
+    // exact match only: "--token-stdin=..." falls through to the rejection below
+    if (a === '--token-stdin' && allowed.includes(a)) { out.tokenStdin = true; continue; }
     const name = a.split('=')[0]; // never print what follows "="
-    if (name === '--token-stdin' && allowed.includes(name)) { out.tokenStdin = true; continue; }
     if (/token/i.test(name)) {
-      throw new SecretInputError(`${name} is not supported. The Plex token is never passed as an argument; `
+      const what = name === '--token-stdin' ? `${name} takes no value.` : `${name} is not supported.`;
+      throw new SecretInputError(`${what} The Plex token is never passed as an argument; `
         + `set ${TOKEN_ENV} or use --token-stdin.`);
     }
     if (!allowed.includes(name)) throw new SecretInputError(`Unknown option ${name}.`);
