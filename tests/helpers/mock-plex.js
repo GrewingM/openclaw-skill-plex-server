@@ -4,7 +4,7 @@ const http = require('http');
 
 const RESOURCES_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <MediaContainer size="1">
-<Device name="Test Server" product="Plex Media Server" productVersion="1.40.0" platform="Linux" provides="server" owned="1">
+<Device name="Test Server" product="Plex Media Server" productVersion="1.40.0" platform="Linux" provides="server" owned="1" accessToken="SERVERaccessTOKEN99">
 <Connection protocol="http" address="127.0.0.1" port="32400" uri="http://127.0.0.1:32400" local="1"/>
 </Device>
 </MediaContainer>`;
@@ -25,6 +25,11 @@ function startMock() {
       json({ MediaContainer: { Metadata: [] } });
     } else if (path === '/search') {
       json({ MediaContainer: { Metadata: [] } });
+    } else if (path === '/updater/status') {
+      // Like a real server: the download link carries the caller's token.
+      const tok = req.headers['x-plex-token'];
+      json({ MediaContainer: { Release: [{ version: '1.41.0',
+        downloadURL: `https://plex.tv/downloads/latest/5?channel=8&X-Plex-Token=${tok}`, accessToken: tok }] } });
     } else {
       res.statusCode = 404;
       res.end('not found');

@@ -14,6 +14,9 @@ const ROOT = path.join(__dirname, '..');
 const RUN = path.join(__dirname, 'helpers', 'run-cli.js');
 const SPY = path.join(__dirname, 'helpers', 'spy-child.js');
 const SENTINEL = 'SENTINELtok3nZQ9x7';
+const OTHER = 'OTHERtok3nFromEnv';
+// The spy reports only which of these test values appear in a child's environment.
+const SPY_FORBIDDEN = JSON.stringify([SENTINEL, OTHER]);
 
 let mock;
 let home;
@@ -23,11 +26,13 @@ test.beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'plex-test-'));
   mock.requests.length = 0;
 });
+// Temporary homes hold config.json files with test tokens: remove them.
+test.afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
 
 // Run the CLI with a temporary home directory, the child_process spy and optional stdin.
 function run(args, { env = {}, stdin = null, resources = `${mock.base}/api/resources` } = {}) {
   const spyFile = path.join(home, 'spy.jsonl');
-  const childEnv = { ...process.env, HOME: home, USERPROFILE: home, SPY_FILE: spyFile, ...env };
+  const childEnv = { ...process.env, HOME: home, USERPROFILE: home, SPY_FILE: spyFile, SPY_FORBIDDEN, ...env };
   delete childEnv.PLEX_TOKEN;
   if (env.PLEX_TOKEN) childEnv.PLEX_TOKEN = env.PLEX_TOKEN;
   return new Promise((resolve) => {
@@ -47,13 +52,14 @@ function run(args, { env = {}, stdin = null, resources = `${mock.base}/api/resou
 }
 
 function assertNoLeak(r, token = SENTINEL) {
+  assert.ok(JSON.parse(SPY_FORBIDDEN).includes(token), 'the spy must know this token');
   assert.ok(!r.stdout.includes(token), 'token in stdout');
   assert.ok(!r.stderr.includes(token), 'token in stderr');
   for (const c of r.spawned) {
     assert.notStrictEqual(c.cmd, 'curl', 'curl must not be used');
     assert.ok(!c.args.some(a => String(a).includes(token)), `token in argv of ${c.cmd}`);
-    assert.ok(!c.envKeys.includes('PLEX_TOKEN'), `PLEX_TOKEN inherited by ${c.cmd}`);
-    assert.ok(!c.envValues.some(v => String(v).includes(token)), `token in env of ${c.cmd}`);
+    assert.ok(!c.hasTokenVar, `PLEX_TOKEN inherited by ${c.cmd}`);
+    assert.ok(!c.sentinelsInEnv.includes(token), `token in env of ${c.cmd}`);
   }
   for (const req of mock.requests) assert.ok(!req.url.includes(token), `token in URL ${req.url}`);
 }
@@ -288,6 +294,32 @@ test('--token-stdin does not wait for EOF: a writer that keeps its pipe open doe
   assert.strictEqual(code, 0);
   assert.strictEqual(JSON.parse(stdout).count, 1);
   assert.strictEqual(mock.requests[0].token, SENTINEL);
+});
+
+test('tokens in server responses are redacted before anything is printed', async () => {
+  // discover: plex.tv's device list carries accessToken attributes
+  let r = await run(['discover'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.ok(!(r.stdout + r.stderr).includes('SERVERaccessTOKEN99'));
+  assertNoLeak(r);
+  // updater-status prints the response; the download link carries the token
+  r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'], { stdin: SENTINEL });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  r = await run(['updater-status']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.match(r.stdout, /X-Plex-Token=\*\*\*/);
+  assertNoLeak(r);
+  // a server whose error page echoes the request: printed through the "could not parse" path
+  const echo = await recordingServer((req, res) => res.end(`bad request, token ${req.headers['x-plex-token']}`));
+  try {
+    r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', echo.base, '--token-stdin'], { stdin: SENTINEL });
+    assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+    r = await run(['plex-status']);
+    assert.match(r.stdout, /bad request, token \*\*\*/);
+    assertNoLeak(r);
+  } finally {
+    await echo.close();
+  }
 });
 
 test('a whitespace-only plex_token in a legacy config counts as missing', async () => {

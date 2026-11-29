@@ -87,12 +87,27 @@ function adbConnect() {
 const REDIRECT_REFUSED = 'The server answered with a redirect. Redirects are not followed, so the '
   + 'Plex token is not sent to another address. Check the configured URL.';
 
+/**
+ * Remove credentials from a response body before anything parses or prints it. Plex servers put
+ * X-Plex-Token into some URLs they return (update download links, for example), plex.tv's device
+ * list carries accessToken attributes, and an error page may echo the request. The token we sent
+ * is replaced wherever it appears, and so are token-shaped fields for other servers.
+ */
+function redactSecrets(text, token) {
+  let out = text;
+  if (typeof token === 'string' && token.length >= 8) out = out.split(token).join('***');
+  return out
+    .replace(/(X-Plex-Token["']?\s*[:=]\s*["']?)[^&"'<>\s,;}]+/gi, '$1***')
+    .replace(/((?:accessToken|authToken|authenticationToken)\s*=\s*")[^"]*"/gi, '$1***"')
+    .replace(/("(?:accessToken|authToken|authenticationToken)"\s*:\s*")[^"]*"/gi, '$1***"');
+}
+
 async function httpRequest(url, token, { method = 'GET', accept } = {}) {
   const headers = { 'X-Plex-Token': token };
   if (accept) headers.Accept = accept;
   try {
     const res = await fetch(url, { method, headers, redirect: 'error', signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
-    return { stdout: (await res.text()).trim(), stderr: '', status: res.status };
+    return { stdout: redactSecrets((await res.text()).trim(), token), stderr: '', status: res.status };
   } catch (e) {
     const redirected = /redirect/i.test(String(e.cause?.message || ''));
     return { stdout: '', stderr: redirected ? REDIRECT_REFUSED : e.message, status: 0 };

@@ -20,6 +20,11 @@ Security: the Plex token no longer goes on the command line, into URLs or into c
 - README and SKILL.md examples updated for bash and PowerShell 7; offline tests added
   (`node --test tests/`).
 - HTTP redirects are refused, so the `X-Plex-Token` header is never forwarded to another address.
+- Server responses are redacted before they are parsed or printed: the token that was sent,
+  `X-Plex-Token=` values (Plex puts them in update download links) and `accessToken` fields
+  become `***`, so commands like `updater-status` or a "could not parse" error never print a token.
+- Tests: the `child_process` spy no longer writes the child environment to disk (it records only
+  whether test sentinels appear), and temporary test homes are removed after each test.
 - `--server`, `--shield-ip` and `--plex-url` refuse a missing value or one starting with `-`, without
   repeating it.
 - A blank or whitespace-only token (environment, stdin or prompt) counts as missing. On normal
