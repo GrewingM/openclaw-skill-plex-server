@@ -487,8 +487,9 @@ async function main() {
       case 'health': {
         const output = {};
 
-        // ADB health
-        const conn = adbConnect();
+        // ADB health, only when a Shield is configured: without shield_ip, health is Plex-only and
+        // runs no adb at all (it used to try `adb connect null:5555`).
+        const conn = config.shield_ip ? adbConnect() : { connected: false, message: 'ADB not configured (no shield_ip)' };
         output.adb_connected = conn.connected;
         output.adb_message = conn.message;
 

@@ -32,9 +32,12 @@ Primary focus: Plex Media Server management via HTTP API. Optional: Nvidia Shiel
   `discover` and `setup`, to list your servers). Redirects are refused, so the token goes nowhere else.
 - **Environment:** `PLEX_TOKEN`, and optionally `PLEX_FORMAT_LANG`.
 - **Local file:** `~/.openclaw/shield/config.json` (mode 600): server URL, optional Shield address and
-  the token when it did not come from `PLEX_TOKEN`.
-- **Programs:** `adb`, only for the four Shield commands below and only when `shield_ip` is set. It
-  never receives the token.
+  the token. `setup` and `configure` save the token they used, whatever its source (`PLEX_TOKEN`,
+  the prompt or stdin). At runtime `PLEX_TOKEN` overrides the stored token without updating the file.
+- **Programs:** `adb`, only when `shield_ip` is set: for the four Shield commands below and for the
+  ADB part of `health` (connect, then read-only shell diagnostics: uptime, memory, disk, the Plex
+  process, battery). It never receives the token. For a check that never touches the Shield, use
+  `plex-status`.
 
 ## ADB access is powerful
 
@@ -103,7 +106,7 @@ Config stored at `~/.openclaw/shield/config.json` (chmod 600). When `PLEX_TOKEN`
 | `scan` | `<section_id>` | Refresh a library |
 | `recently-added` | — | Last 20 additions |
 | `updater-status` | — | Plex update availability |
-| `health` | — | Plex status + sessions (+ ADB if configured) |
+| `health` | — | Plex status + sessions; with `shield_ip` set, also ADB connect and read-only device diagnostics (use `plex-status` for Plex only) |
 
 ### Shield ADB (requires shield_ip)
 

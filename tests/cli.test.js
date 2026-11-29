@@ -559,3 +559,19 @@ test('format --lang accepts it/en only and does not repeat a bad value', async (
   r = await run(['format'], { stdin: '{"query":"q","results":[]}' });
   assert.match(r.stdout, /nessun risultato trovato/);
 });
+
+test('health without shield_ip is Plex-only: no adb process at all', async () => {
+  const dir = path.join(home, '.openclaw', 'shield');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    plex_url: mock.base, plex_token: SENTINEL, shield_ip: null, adb_port: 5555
+  }));
+  const r = await run(['health']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.spawned, [], 'health ran adb without a configured Shield');
+  const out = JSON.parse(r.stdout);
+  assert.strictEqual(out.adb_connected, false);
+  assert.match(out.adb_message, /not configured/);
+  assert.strictEqual(out.plex.friendlyName, 'Test Server');
+  assertNoLeak(r);
+});

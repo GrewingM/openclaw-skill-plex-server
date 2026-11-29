@@ -148,7 +148,7 @@ node scripts/shield-cli.js scan 1
 node scripts/shield-cli.js health
 ```
 
-Reports Plex server status, version, and active sessions. If ADB is configured, also shows device uptime, memory, disk, and battery.
+Reports Plex server status, version, and active sessions. Only if `shield_ip` is configured does it also connect over ADB and run read-only shell diagnostics on the Shield (uptime, memory, disk, the Plex process, battery); without it, `health` runs no `adb` at all. For a check that never touches the Shield, use `plex-status`.
 
 ### Recently Added
 
@@ -223,7 +223,7 @@ All settings are stored in `~/.openclaw/shield/config.json`:
 }
 ```
 
-The file is created with `chmod 600` (owner read/write only). If `PLEX_TOKEN` is set, it takes precedence over `plex_token` in this file.
+The file is created with `chmod 600` (owner read/write only). `setup` and `configure` store the token they used in `plex_token`, whatever its source (`PLEX_TOKEN`, the prompt or stdin). At runtime, a set `PLEX_TOKEN` takes precedence over `plex_token` and does not update the file.
 
 ## Requirements
 

@@ -14,6 +14,10 @@ In response to the ClawHub security audit of 1.1.0.
   URL (or none) still works and warns.
 - **No ADB target unless asked.** Setup no longer copies the Plex server's address into
   `shield_ip`; ADB is configured only with `--shield-ip`. Existing config files are unchanged.
+- `health` without `shield_ip` no longer runs `adb connect null:5555` (and, if that answered,
+  shell diagnostics): it is Plex-only until a Shield is configured.
+- Docs: `setup`/`configure` store the token they used whatever its source; `PLEX_TOKEN` overrides
+  it at runtime without updating the file.
 - README and SKILL.md warn that network debugging grants full shell access to the Shield and that
   "Always allow" persists until revoked, and explain how to revoke it. SKILL.md has a "What the
   skill accesses" section and asks the agent to confirm before `reboot` / `restart-plex`.
