@@ -26,7 +26,11 @@ const TOKEN_HELP = `No Plex token available. Set the ${TOKEN_ENV} environment va
 
 function loadConfig() {
   if (fs.existsSync(CONFIG_FILE)) {
-    return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    // Older versions stored base URLs with a trailing slash: drop one, so every caller (and the
+    // runtime shape check) sees http(s)://host[:port].
+    if (typeof config.plex_url === 'string') config.plex_url = config.plex_url.replace(/\/$/, '');
+    return config;
   }
   return { shield_ip: null, adb_port: 5555, plex_token: null, plex_url: null };
 }

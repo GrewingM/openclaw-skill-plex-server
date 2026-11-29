@@ -272,6 +272,27 @@ test('a plex_url in config.json with a path or query is refused at runtime', asy
   assert.strictEqual(mock.requests.length, 0);
 });
 
+test('a legacy plex_url with one trailing slash keeps working', async () => {
+  const dir = path.join(home, '.openclaw', 'shield');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    shield_ip: '127.0.0.1', adb_port: 5555, plex_token: SENTINEL, plex_url: `${mock.base}/`
+  }));
+  const r = await run(['plex-status']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).friendlyName, 'Test Server');
+  assert.deepStrictEqual(mock.requests.map(q => q.url), ['/'], 'no double slash in the request path');
+  assertNoLeak(r);
+  // anything beyond one trailing slash is still refused
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    shield_ip: '127.0.0.1', adb_port: 5555, plex_token: SENTINEL, plex_url: `${mock.base}//`
+  }));
+  mock.requests.length = 0;
+  const bad = await run(['plex-status']);
+  assert.strictEqual(bad.code, 1);
+  assert.strictEqual(mock.requests.length, 0);
+});
+
 test('scan and unknown commands never echo their arguments', async () => {
   let r = await run(['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'],
     { stdin: SENTINEL });
