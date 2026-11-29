@@ -53,3 +53,12 @@ test('a connection whose uri does not match its protocol is ignored', () => {
   assert.strictEqual(chooseConnection(server), null);
   assert.strictEqual(chooseConnection(server, { allowHttp: true }), null);
 });
+
+test('numeric character references are decoded, in one pass with named entities', () => {
+  const xml = `<Device name="Espa&#241;ol &#x26; Co &amp;#45;" provides="server" owned="1">
+    <Connection protocol="https" address="10.0.0.2" uri="https://10&#45;0&#x2D;0-2.abc.plex.direct:32400" local="1"/>
+  </Device>`;
+  const [s] = parseResources(xml);
+  assert.strictEqual(s.name, 'Español & Co &#45;');
+  assert.strictEqual(s.connections[0].uri, 'https://10-0-0-2.abc.plex.direct:32400');
+});

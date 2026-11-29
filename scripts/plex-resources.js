@@ -11,8 +11,13 @@
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 
+// Named entities and decimal/hex character references, in one pass (so "&amp;#45;" stays "&#45;").
 function decodeEntities(value) {
-  return value.replace(/&(amp|lt|gt|quot|apos);/g, (_, name) => ENTITIES[name]);
+  return value.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d{1,7})|#[xX]([0-9A-Fa-f]{1,6}));/g, (m, name, dec, hex) => {
+    if (name) return ENTITIES[name];
+    const cp = dec !== undefined ? Number(dec) : parseInt(hex, 16);
+    return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : m;
+  });
 }
 
 // name="value" pairs of one XML start tag, in any order.
