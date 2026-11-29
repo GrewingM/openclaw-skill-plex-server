@@ -322,6 +322,29 @@ test('tokens in server responses are redacted before anything is printed', async
   }
 });
 
+test('tokens that are too short or contain spaces are refused before anything is sent or stored', async () => {
+  const configFile = path.join(home, '.openclaw', 'shield', 'config.json');
+  for (const [args, opts] of [
+    [['discover'], { env: { PLEX_TOKEN: 'abc' } }],
+    [['discover', '--token-stdin'], { stdin: 'two words\n' }],
+    [['configure', '--shield-ip', '127.0.0.1', '--plex-url', mock.base, '--token-stdin'], { stdin: 'short\n' }]
+  ]) {
+    const r = await run(args, opts);
+    assert.strictEqual(r.code, 2, args.join(' '));
+    assert.match(r.stdout, /does not look like a Plex token/);
+    assert.ok(!r.stdout.includes('two words') && !/\babc\b/.test(r.stdout) && !r.stdout.includes('short\\n'));
+    assert.ok(!fs.existsSync(configFile));
+  }
+  assert.strictEqual(mock.requests.length, 0);
+  // a short token in an older config.json is refused at runtime too
+  fs.mkdirSync(path.dirname(configFile), { recursive: true });
+  fs.writeFileSync(configFile, JSON.stringify({ shield_ip: '127.0.0.1', adb_port: 5555, plex_token: 'abc', plex_url: mock.base }));
+  const r = await run(['plex-status']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /does not look like a Plex token/);
+  assert.strictEqual(mock.requests.length, 0);
+});
+
 test('a whitespace-only plex_token in a legacy config counts as missing', async () => {
   const dir = path.join(home, '.openclaw', 'shield');
   fs.mkdirSync(dir, { recursive: true });

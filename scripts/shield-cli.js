@@ -95,6 +95,8 @@ const REDIRECT_REFUSED = 'The server answered with a redirect. Redirects are not
  */
 function redactSecrets(text, token) {
   let out = text;
+  // isTokenShape() guarantees accepted tokens have at least 8 characters; the guard only keeps a
+  // stray short value from garbling the output.
   if (typeof token === 'string' && token.length >= 8) out = out.split(token).join('***');
   return out
     .replace(/(X-Plex-Token["']?\s*[:=]\s*["']?)[^&"'<>\s,;}]+/gi, '$1***')
@@ -198,7 +200,17 @@ async function setupToken(tokenStdin) {
     promptText: 'Plex token (input hidden): ',
     missingHelp: TOKEN_HELP
   });
-  return value.trim();
+  const token = value.trim();
+  if (!isTokenShape(token)) throw new SecretInputError(TOKEN_SHAPE_HELP);
+  return token;
+}
+
+// Plex tokens are about 20 visible ASCII characters. The shape check also guarantees every
+// accepted token is long enough for redactSecrets() to remove it from responses.
+const TOKEN_SHAPE_HELP = 'That does not look like a Plex token (8-512 visible characters, no spaces). '
+  + 'Nothing was stored or sent.';
+function isTokenShape(token) {
+  return typeof token === 'string' && /^[\x21-\x7e]{8,512}$/.test(token);
 }
 
 async function main() {
@@ -431,6 +443,11 @@ async function main() {
   const config = loadConfig();
   if (!runtimeToken(config)) {
     console.error(`Error: ${TOKEN_HELP} Then run: node shield-cli.js setup`);
+    process.exit(1);
+  }
+  if (!isTokenShape(runtimeToken(config))) {
+    console.error(`Error: the Plex token (${TOKEN_ENV} or config.json) does not look like a Plex token `
+      + '(8-512 visible characters, no spaces). Nothing was sent.');
     process.exit(1);
   }
   if (!config.plex_url) {
