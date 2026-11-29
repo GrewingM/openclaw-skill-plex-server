@@ -13,7 +13,8 @@ In response to the ClawHub security audit of 1.1.0.
   `--allow-http` accepts plain HTTP explicitly and prints a warning. `configure` with an `http://`
   URL (or none) still works and warns.
 - **No ADB target unless asked.** Setup no longer copies the Plex server's address into
-  `shield_ip`; ADB is configured only with `--shield-ip`. Existing config files are unchanged.
+  `shield_ip`; ADB is configured only with `--shield-ip`, and re-running setup without it clears a
+  target an older setup stored. Config files are unchanged until setup is run again.
 - `health` without `shield_ip` no longer runs `adb connect null:5555` (and, if that answered,
   shell diagnostics): it is Plex-only until a Shield is configured.
 - Docs: `setup`/`configure` store the token they used whatever its source; `PLEX_TOKEN` overrides

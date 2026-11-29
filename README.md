@@ -102,8 +102,9 @@ travels unencrypted on your network, so turn on "Secure connections" in Plex ins
 `setup` configures ADB only when you pass `--shield-ip`.
 
 > **Upgrading to 1.2.0:** existing `config.json` files keep working. Re-running `setup` now picks
-> HTTPS and no longer copies the Plex server's address into `shield_ip`: add `--shield-ip` if you
-> use the Shield commands, and `--allow-http` if your server has no HTTPS connection.
+> HTTPS and sets `shield_ip` only from `--shield-ip` (a target stored by an older setup is cleared):
+> add `--shield-ip` if you use the Shield commands, and `--allow-http` if your server has no HTTPS
+> connection.
 
 > **Upgrading from 1.0.x:** the token can no longer be passed as an argument (`discover <token>`, `setup <token> ...`, `configure <ip> <token>`). Existing `config.json` files keep working unchanged; only re-running setup uses the new syntax above.
 

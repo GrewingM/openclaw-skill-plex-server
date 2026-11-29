@@ -422,8 +422,10 @@ async function main() {
 
         // ADB is only set up when asked for: setup never turns the Plex server's address into an
         // ADB target on its own.
+        // A target left in config.json by an older setup (which copied the Plex address there) is
+        // cleared too: after setup, ADB is enabled exactly when --shield-ip was given.
+        config.shield_ip = shieldIp || null;
         if (shieldIp) {
-          config.shield_ip = shieldIp;
           console.error(`📱 Shield ADB target: ${shieldIp}:${config.adb_port}`);
         }
       } catch (e) {

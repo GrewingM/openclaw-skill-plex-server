@@ -575,3 +575,17 @@ test('health without shield_ip is Plex-only: no adb process at all', async () =>
   assert.strictEqual(out.plex.friendlyName, 'Test Server');
   assertNoLeak(r);
 });
+
+test('re-running setup without --shield-ip clears an ADB target left by an older setup', async () => {
+  const dir = path.join(home, '.openclaw', 'shield');
+  fs.mkdirSync(dir, { recursive: true });
+  // what 1.1.0's setup stored: the Plex server's address as the ADB target
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    plex_url: 'http://127.0.0.1:32400', plex_token: SENTINEL, shield_ip: '127.0.0.1', adb_port: 5555
+  }));
+  const r = await run(['setup'], { env: { PLEX_TOKEN: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stdout + r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).shield_ip, null);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).shield_ip, null);
+  assert.deepStrictEqual(r.spawned, []);
+});
