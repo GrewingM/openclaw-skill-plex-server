@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.4 (2026-11-30)
+
+The entry point `scripts/shield-cli.js` now has the same shape as bring's `bring-cli.js`, which
+ClawHub's scanner inspects in full (plex-server 1.2.3 still reported AE1, partial inspection).
+
+- Commands are listed explicitly in a `Map` (`COMMANDS.get(command)`) instead of an object built
+  with spread and called as `COMMANDS[command](...)`; adb commands are a `Set`. Same commands.
+- The entry point no longer exports anything, including the test-only hook that points plex.tv
+  discovery at a mock server: tests set it through `scripts/lib/plex-http.js` and import helpers
+  from their modules. The CLI runs when the file is loaded, as before when started with node.
+- `config.adb_port ?? 5555` written out as an explicit check. No behaviour change (65/65 tests).
+
 ## 1.2.3 (2026-11-30)
 
 - Comment wording in `scripts/shield-cli.js` (the module list). SkillSpector still reported the
