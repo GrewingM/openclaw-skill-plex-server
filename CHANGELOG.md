@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.3 (2026-11-30)
+
+- Comment wording in `scripts/shield-cli.js` (the module list). SkillSpector still reported the
+  entry point as partially inspected (AE1); its shell-word scan reads JS comments as shell text
+  and tracks quotes linearly, and the lone apostrophe in "the entry point's error messages" left
+  a quote open to the end of the file. No code change.
+
 ## 1.2.2 (2026-11-30)
 
 In response to the HIGH findings (AE1, partial inspection) of the ClawHub SkillSpector scan of 1.2.1.
