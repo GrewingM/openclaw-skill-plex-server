@@ -16,6 +16,7 @@
  *   lib/plex-http.js   requests to plex.tv and the Plex server (token in a header only)
  *   lib/adb.js         adb helpers (Shield only, without the token in the environment)
  *   lib/usage.js       usage text
+ *   lib/messages.js    the entry point's error messages
  *   lib/cmd-*.js       one handler per command
  */
 
@@ -25,6 +26,7 @@ const { isHost, isPort, isPlexUrl, isTokenShape } = require('./lib/validate');
 const { parseSetupArgs } = require('./lib/args');
 const { fetchResources, plexApi, buildPlexUrl, setPlexTvResourcesUrl } = require('./lib/plex-http');
 const { printUsage } = require('./lib/usage');
+const messages = require('./lib/messages');
 const { discover, setupOrConfigure } = require('./lib/cmd-setup');
 const plexCommands = require('./lib/cmd-plex');
 const adbCommands = require('./lib/cmd-adb');
@@ -36,18 +38,17 @@ const COMMANDS = { ...plexCommands, ...adbCommands, search, format };
 // Checks for every command except discover/setup/configure. Exits on the first failure.
 function checkRuntime(command, args, config) {
   if (!runtimeToken(config)) {
-    console.error(`Error: ${TOKEN_HELP} Then run: node shield-cli.js setup`);
+    console.error(messages.noToken(TOKEN_HELP));
     process.exit(1);
   }
   if (!isTokenShape(runtimeToken(config))) {
-    console.error(`Error: the Plex token (${TOKEN_ENV} or config.json) does not look like a Plex token `
-      + '(8-512 letters, digits, ".", "_", "~" or "-"). Nothing was sent.');
+    console.error(messages.badTokenShape(TOKEN_ENV));
     process.exit(1);
   }
   outputSecrets.add(runtimeToken(config));
   // e.g. a search query that contains the token would put it into a request URL and the output
   if (args.some(a => a.includes(runtimeToken(config)))) {
-    console.error(`Error: ${ARG_HAS_TOKEN}`);
+    console.error(messages.error(ARG_HAS_TOKEN));
     process.exit(2);
   }
   if (!config.plex_url) {
@@ -102,7 +103,7 @@ async function main() {
     }
     await COMMANDS[command](args, config);
   } catch (e) {
-    console.error(`Error: ${e.message}`);
+    console.error(messages.error(e.message));
     process.exit(1);
   }
 }
