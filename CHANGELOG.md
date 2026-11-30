@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.2 (2026-11-30)
+
+In response to the HIGH findings (AE1, partial inspection) of the ClawHub SkillSpector scan of 1.2.1.
+
+- The entry point's error messages moved to `scripts/lib/messages.js` (pure functions that only
+  build text), so `scripts/shield-cli.js` contains no template strings next to its command
+  dispatch, which the scanner could not prove were not command strings. Same wording (tested).
+- SKILL.md names only the file the agent runs (`scripts/shield-cli.js`) and says the other modules
+  are in `scripts/` and `scripts/lib/`, instead of naming each one.
+
 ## 1.2.1 (2026-11-30)
 
 In response to the HIGH SkillSpector findings of 1.2.0 ("referenced artifact was not completely

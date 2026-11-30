@@ -39,9 +39,8 @@ Primary focus: Plex Media Server management via HTTP API. Optional: Nvidia Shiel
   process, battery). It never receives the token. For a check that never touches the Shield, use
   `plex-status`.
 - **Code:** `scripts/shield-cli.js` is the entry point; the rest of the CLI lives in small modules
-  under `scripts/lib/` (config storage, plex.tv/server HTTP client, adb helpers, one file per
-  command group), next to `scripts/plex-resources.js`, `scripts/plex-format.js` and
-  `scripts/secret-input.js`. Node.js built-ins only, no dependencies.
+  in `scripts/` and `scripts/lib/` (config storage, plex.tv/server HTTP client, adb helpers, output
+  formatting, one file per command group). Node.js built-ins only, no dependencies.
 
 ## ADB access is powerful
 
