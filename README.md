@@ -246,6 +246,20 @@ Search uses three Plex API calls per local result:
 
 The `format` command renders this into human-readable text with emoji, suitable for any chat platform (Discord, WhatsApp, Telegram, etc.). Labels are Italian by default; use `format --lang en` or set `PLEX_FORMAT_LANG=en` for English.
 
+### Code Layout
+
+`scripts/shield-cli.js` is the entry point and the only file you run. It checks the config and the
+token, then hands each command to a small module under `scripts/lib/`:
+
+- `lib/config.js` (config file and token lookup), `lib/validate.js` (host, port, URL and token
+  checks), `lib/args.js` (flags and token input for `discover`/`setup`/`configure`)
+- `lib/plex-http.js` (requests to plex.tv and your server, token in a header only),
+  `lib/adb.js` (adb helpers), `lib/output.js` (redaction of everything printed), `lib/usage.js`
+- `lib/cmd-setup.js`, `lib/cmd-plex.js`, `lib/cmd-search.js`, `lib/cmd-adb.js` (the commands)
+
+`scripts/plex-resources.js` parses the plex.tv device list, `scripts/plex-format.js` renders
+`format` output and `scripts/secret-input.js` reads the token. Only Node.js built-ins are used.
+
 ## Troubleshooting
 
 **"No Plex servers found"**
