@@ -20,11 +20,9 @@
  *   lib/cmd-*.js       one handler per command
  */
 
-const { guardOutput, outputSecrets, redactSecrets } = require('./lib/output');
+const { guardOutput, outputSecrets } = require('./lib/output');
 const { loadConfig, runtimeToken, TOKEN_ENV, TOKEN_HELP, ARG_HAS_TOKEN } = require('./lib/config');
 const { isHost, isPort, isPlexUrl, isTokenShape } = require('./lib/validate');
-const { parseSetupArgs } = require('./lib/args');
-const { fetchResources, plexApi, buildPlexUrl, setPlexTvResourcesUrl } = require('./lib/plex-http');
 const { printUsage } = require('./lib/usage');
 const messages = require('./lib/messages');
 const { discover, setupOrConfigure } = require('./lib/cmd-setup');
@@ -33,7 +31,24 @@ const adbCommands = require('./lib/cmd-adb');
 const { search, format } = require('./lib/cmd-search');
 
 // Commands that run after the token and config checks below: name -> handler(args, config).
-const COMMANDS = { ...plexCommands, ...adbCommands, search, format };
+// A Map, so only these exact names are found.
+const COMMANDS = new Map([
+  ['health', plexCommands.health],
+  ['plex-status', plexCommands['plex-status']],
+  ['sessions', plexCommands.sessions],
+  ['libraries', plexCommands.libraries],
+  ['scan', plexCommands.scan],
+  ['recently-added', plexCommands['recently-added']],
+  ['updater-status', plexCommands['updater-status']],
+  ['connect', adbCommands.connect],
+  ['adb-health', adbCommands['adb-health']],
+  ['reboot', adbCommands.reboot],
+  ['restart-plex', adbCommands['restart-plex']],
+  ['search', search],
+  ['format', format]
+]);
+// Commands that talk to the Shield over adb (they need shield_ip).
+const ADB_COMMANDS = new Set(['connect', 'adb-health', 'reboot', 'restart-plex']);
 
 // Checks for every command except discover/setup/configure. Exits on the first failure.
 function checkRuntime(command, args, config) {
@@ -61,13 +76,13 @@ function checkRuntime(command, args, config) {
       + 'user info or fragment. Run configure again.');
     process.exit(1);
   }
-  if ((config.shield_ip != null && !isHost(config.shield_ip)) || !isPort(config.adb_port ?? 5555)) {
+  if ((config.shield_ip != null && !isHost(config.shield_ip)) || !isPort(config.adb_port == null ? 5555 : config.adb_port)) {
     console.error('Error: shield_ip or adb_port in config.json is not valid. Run configure again.');
     process.exit(1);
   }
 
   // Commands that need ADB
-  if (Object.hasOwn(adbCommands, command) && !config.shield_ip) {
+  if (ADB_COMMANDS.has(command) && !config.shield_ip) {
     console.error('Error: Shield IP not configured. Run: node shield-cli.js setup --shield-ip IP');
     process.exit(1);
   }
@@ -97,33 +112,19 @@ async function main() {
   checkRuntime(command, args, config);
 
   try {
-    if (!Object.hasOwn(COMMANDS, command)) {
+    const handler = COMMANDS.get(command);
+    if (!handler) {
       console.error('Unknown command. Run without arguments for usage.');
       process.exit(1);
     }
-    await COMMANDS[command](args, config);
+    await handler(args, config);
   } catch (e) {
     console.error(messages.error(e.message));
     process.exit(1);
   }
 }
 
-if (require.main === module) {
-  main().catch(err => {
-    console.error(err);
-    process.exit(1);
-  });
-}
-
-module.exports = {
-  main,
-  parseSetupArgs,
-  fetchResources,
-  plexApi,
-  buildPlexUrl,
-  runtimeToken,
-  redactSecrets,
-  // Tests point discovery at a local mock server. Deliberately not configurable through the
-  // environment or argv, so nothing outside this process can redirect the token elsewhere.
-  _test: { setPlexTvResourcesUrl }
-};
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

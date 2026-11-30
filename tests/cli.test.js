@@ -362,7 +362,7 @@ test('token shape: URL-safe characters only; JWT-style tokens are accepted', asy
 });
 
 test('redactSecrets covers the sent token, token fields and error text', () => {
-  const { redactSecrets } = require('../scripts/shield-cli.js');
+  const { redactSecrets } = require('../scripts/lib/output');
   const t = 'SENTINELtok3nZQ9x7';
   const out = redactSecrets(`a ${t} <User token="u1secret"/> {"token":"j2secret"} X-Plex-Token: h3secret`, t);
   for (const s of [t, 'u1secret', 'j2secret', 'h3secret']) assert.ok(!out.includes(s), s);
@@ -417,7 +417,7 @@ test('a token that only appears after a response is parsed is still never printe
 });
 
 test('buildPlexUrl keeps every request on the configured server', () => {
-  const { buildPlexUrl } = require('../scripts/shield-cli.js');
+  const { buildPlexUrl } = require('../scripts/lib/plex-http');
   const base = 'http://10.0.0.5:32400';
   assert.strictEqual(buildPlexUrl(base, '/library/metadata/42'), 'http://10.0.0.5:32400/library/metadata/42');
   for (const ep of ['@evil.example/x', '.evil.example/x', '//evil.example/x', 'library', '/a b', '/a\\b', 42, undefined]) {
