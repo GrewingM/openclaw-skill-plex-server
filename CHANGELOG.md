@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.1 (2026-11-30)
+
+In response to the HIGH SkillSpector findings of 1.2.0 ("referenced artifact was not completely
+inspected" for `scripts/shield-cli.js`).
+
+- The CLI is split into small modules under `scripts/lib/` (config storage, plex.tv/server HTTP
+  client, adb helpers, argument parsing, one file per command group), so every file can be
+  inspected in full. `scripts/shield-cli.js` stays the entry point; every script is below 10 KB.
+- No behaviour change: same commands, flags, output, exit codes, environment variables and
+  config file.
+- `scripts/secret-input.js`: comments reworded (the hidden prompt does not show typed
+  characters); no code change.
+- Tests: every `.js` file under `scripts/` is below 10 KB, and requiring a module writes no files
+  and starts no processes.
+
 ## 1.2.0 (2026-11-29)
 
 In response to the ClawHub security audit of 1.1.0.
