@@ -16,7 +16,7 @@
  *   lib/plex-http.js   requests to plex.tv and the Plex server (token in a header only)
  *   lib/adb.js         adb helpers (Shield only, without the token in the environment)
  *   lib/usage.js       usage text
- *   lib/messages.js    the entry point's error messages
+ *   lib/messages.js    error messages of the entry point
  *   lib/cmd-*.js       one handler per command
  */
 
